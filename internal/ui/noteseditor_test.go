@@ -363,3 +363,43 @@ func TestNotesEditorHidesEmphasisMarkers(t *testing.T) {
 		t.Errorf("after 6 Left presses: caret O=%d, want 0", ed.Caret.O)
 	}
 }
+
+func TestNotesEditorSlashPopover(t *testing.T) {
+	ed := notes.NewEditor(notes.Doc{})
+	ed.Type("/ul")
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	c.Focus = "notes"
+	changed := false
+	NotesEditor{ID: "notes", Ed: ed, Placeholder: "Notes", OnChange: func() { changed = true }}.Layout(c, 0, 0, 400)
+	c.FlushOverlays()
+	hit, ok := c.HitByID("notes:slash:bullet")
+	if !ok {
+		t.Fatal("expected bullet slash menu item hit")
+	}
+	hit.OnClick()
+	if ed.Doc.Blocks[0].Kind != notes.Bullet || !changed {
+		t.Fatalf("after slash click: kind=%v changed=%v", ed.Doc.Blocks[0].Kind, changed)
+	}
+
+	// Keyboard Esc dismisses without blurring editor.
+	ed.Type("/h")
+	c2, _ := layoutEditor(ed, true)
+	tg, _ := c2.editorByID("notes")
+	var blurred bool
+	envBlur := env()
+	envBlur.Blur = func() { blurred = true }
+	tg.Key(vkEscape, Mods{}, envBlur)
+	if blurred || len(ed.SlashMatches()) != 0 {
+		t.Fatalf("Esc should dismiss slash menu without blur (blurred=%v)", blurred)
+	}
+
+	ed.Backspace(false)
+	ed.Backspace(false)
+	ed.Type("/to")
+	c3, _ := layoutEditor(ed, true)
+	tg, _ = c3.editorByID("notes")
+	tg.Key(vkReturn, Mods{}, envBlur)
+	if ed.Doc.Blocks[0].Kind != notes.Task {
+		t.Fatalf("Enter on /to should apply Task, got %v", ed.Doc.Blocks[0].Kind)
+	}
+}

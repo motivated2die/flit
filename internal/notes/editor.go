@@ -29,11 +29,15 @@ type Editor struct {
 	// Reveal asks the widget drawing the editor to bring the caret into
 	// view (set as keys are handled, cleared when it has).
 	Reveal bool
+	// SlashSel holds the highlighted index in the active `/` command menu.
+	SlashSel int
 
-	undo, redo []snapshot
-	group      string    // the last edit's undo group ("type": typing goes together)
-	groupAt    time.Time // when it was
-	now        func() time.Time
+	slashDismissed  Pos
+	slashHasDismiss bool
+	undo, redo      []snapshot
+	group           string    // the last edit's undo group ("type": typing goes together)
+	groupAt         time.Time // when it was
+	now             func() time.Time
 }
 
 type snapshot struct {
@@ -329,6 +333,10 @@ func (e *Editor) Type(s string) {
 	e.edit("type", func() bool {
 		e.deleteSel()
 		e.insertText(s)
+		if strings.Contains(s, "/") {
+			e.slashHasDismiss = false
+			e.SlashSel = 0
+		}
 		if s == " " {
 			e.blockShortcut()
 		}
