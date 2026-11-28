@@ -318,6 +318,14 @@ func (w *Window) Shown() bool {
 	return w.Visible() && ic == 0
 }
 
+// Hwnd returns the underlying Win32 window handle (0 when nil).
+func (w *Window) Hwnd() uintptr {
+	if w == nil {
+		return 0
+	}
+	return w.hwnd
+}
+
 // Rect returns the window's screen rectangle (left, top, right, bottom).
 func (w *Window) Rect() (l, t, r, b int32, ok bool) {
 	var rc struct{ L, T, R, B int32 }

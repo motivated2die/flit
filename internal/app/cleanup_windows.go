@@ -163,9 +163,13 @@ func (a *App) askUninstall() {
 
 // closePopover closes any active modal/dropdown popover (Cancel, Esc, backdrop).
 func (a *App) closePopover() {
-	if a.uninstallAsk || a.copyMenuOpen {
+	if a.uninstallAsk || a.copyMenuOpen || a.rotateModal {
 		a.uninstallAsk = false
 		a.copyMenuOpen = false
+		if a.rotateModal {
+			a.closeRotateModal()
+			return
+		}
 		a.invalidate()
 	}
 }

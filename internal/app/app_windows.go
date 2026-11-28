@@ -25,6 +25,7 @@ import (
 	"github.com/motivated2die/flit/internal/sysinfo"
 	"github.com/motivated2die/flit/internal/transcript"
 	"github.com/motivated2die/flit/internal/ui"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // Version is set by release builds (-ldflags -X).
@@ -182,6 +183,36 @@ type App struct {
 	// providers is the detection goroutine's copy of the provider switches.
 	providersMu sync.Mutex
 	providers   map[string]bool
+
+	// Encryption at rest (vault_windows.go). Zero value vaultUnlocked keeps
+	// existing unit-test fixtures working seamlessly.
+	vault             *vault.Vault
+	vaultUnreg        func()
+	vaultState        vaultState
+	vaultReadyDone    bool
+	welcomeStep       int
+	pendingVault      *vault.Pending
+	setupKeySaved     bool
+	setupKeyCopiedAt  time.Time
+	setupKeySavedPath string
+	setupErr          string
+	importZipPath     string
+	importInfo        vault.ArchiveInfo
+	importCode        string
+	importErr         string
+	importBusy        bool
+	unlockCode        string
+	unlockErr         string
+	exportBusy        bool
+	exportMsg         string
+	exportErr         string
+	rotateModal       bool
+	pendingRotation   *vault.PendingRotation
+	rotateSaved       bool
+	rotateCopiedAt    time.Time
+	rotateErr         string
+	dialogBusy        bool
+	migrateDone       chan struct{}
 }
 
 func runTray(args []string) int {
@@ -225,7 +256,7 @@ func runTray(args []string) int {
 	if a.cfg, err = config.Load(dataDir); err != nil {
 		logx.Printf("config: %v", err)
 	}
-	a.loadPeople()
+	a.initVault()
 	ui.SetTheme(a.cfg.LightTheme)
 	a.initGPU()
 	a.syncProviders()
@@ -257,18 +288,16 @@ func runTray(args []string) int {
 	a.jobs = startJobs(a)
 	a.applyFinalLimit()
 	a.applyGPU()
-	a.startCalendar()
-	for _, s := range session.Recover(dataDir) {
-		logx.Printf("session %s: picked up again (%s)", s.Meta.ID, s.Meta.State)
-		a.jobs.add(s)
+	if a.vaultReady() {
+		a.onVaultReady()
 	}
-	a.watcher = detect.Watch(2500*time.Millisecond, a.providerEnabled,
-		func(ev detect.Event) { a.tray.Post(func() { a.onMeeting(ev) }) },
-		func(err error) { logx.Printf("detection: %v", err) })
 	a.startUpdateChecks()
 	a.refresh()
 	logx.Printf("ready")
 	a.welcome(args)
+	if !a.vaultReady() && (a.win == nil || !a.win.Shown()) {
+		a.openWindow()
+	}
 	a.tray.Run()
 	a.shutdown()
 	logx.Printf("exited")
@@ -297,6 +326,14 @@ func (a *App) syncProviders() {
 }
 
 func (a *App) menu() []ui.MenuItem {
+	if !a.vaultReady() {
+		return []ui.MenuItem{
+			{Label: "flit " + Version + " · Setup or unlock required", Disabled: true},
+			{Label: "Open flit", OnClick: a.openWindow},
+			{},
+			{Label: "Quit", OnClick: a.quit},
+		}
+	}
 	items := []ui.MenuItem{
 		{Label: "flit " + Version + " · " + a.statusLine(), Disabled: true},
 		{Label: "Open flit", OnClick: a.openWindow},
@@ -338,7 +375,9 @@ func (a *App) onTrayClick() { a.openWindow() }
 func (a *App) setLanguage(lang string) {
 	a.cfg.Language = lang
 	a.save()
-	a.jobs.prepare() // fetch that language's model ahead
+	if a.jobs != nil {
+		a.jobs.prepare() // fetch that language's model ahead
+	}
 	a.refresh()
 }
 
@@ -436,6 +475,9 @@ func (a *App) copyTranscriptAs(s *session.Session, markdown bool, key string) {
 
 func (a *App) save() {
 	a.syncProviders()
+	if a.vaultState == vaultSetupNew {
+		return // keep onboarding inputs in memory until Step 2 commits the vault
+	}
 	if err := config.Save(a.dataDir, a.cfg); err != nil {
 		logx.Printf("saving config: %v", err)
 	}
@@ -477,6 +519,25 @@ func (a *App) shutdown() {
 	a.jobs.close()
 	a.stopCalendar()
 	a.save()
+	if a.migrateDone != nil {
+		<-a.migrateDone
+	}
+	if a.pendingVault != nil {
+		a.pendingVault.Discard()
+		a.pendingVault = nil
+	}
+	if a.pendingRotation != nil {
+		a.pendingRotation.Discard()
+		a.pendingRotation = nil
+	}
+	if a.vaultUnreg != nil {
+		a.vaultUnreg()
+		a.vaultUnreg = nil
+	}
+	if a.vault != nil {
+		a.vault.Close()
+		a.vault = nil
+	}
 }
 
 func openFolder(dir string) {
@@ -588,7 +649,7 @@ func removableDataDir(dir string) bool {
 	if home, err := os.UserHomeDir(); err == nil && strings.EqualFold(filepath.Clean(home), dir) {
 		return false
 	}
-	for _, f := range []string{"config.json", "sessions"} {
+	for _, f := range []string{"config.json", "vault.json", "sessions"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
 			return true
 		}

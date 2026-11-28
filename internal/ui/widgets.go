@@ -219,10 +219,17 @@ type Label struct {
 	Muted  bool
 	Strong bool
 	Large  bool
+	Mono   bool
 	Right  bool
 }
 
 func (l Label) font() Font {
+	if l.Mono {
+		if l.Large {
+			return Font{Family: "Consolas", Size: 14, Weight: 600}
+		}
+		return fontMono
+	}
 	switch {
 	case l.Large:
 		return fontLarge

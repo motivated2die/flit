@@ -38,9 +38,12 @@ func (a *App) initWindow() {
 	a.win = w
 	logx.Printf("main window ready")
 	a.previews = map[string]string{}
-	if !a.cfg.SetupComplete {
+	switch {
+	case a.vaultState == vaultLocked || a.vaultState == vaultMissingData:
+		a.page = pageUnlock
+	case !a.vaultReady() || !a.cfg.SetupComplete:
 		a.page = pageWelcome
-	} else {
+	default:
 		a.page = pageHome
 	}
 	w.Build = a.frame
@@ -89,7 +92,9 @@ func (a *App) openWindow() {
 		}
 		return
 	}
-	a.reloadSessions()
+	if a.vaultReady() {
+		a.reloadSessions()
+	}
 	if a.page == pageAudio {
 		a.loadDevices()
 	}
@@ -126,7 +131,9 @@ func (a *App) go_(page string) {
 	a.personErr = ""
 	a.page = page
 	if page == pageRecordings || page == pagePeople || strings.HasPrefix(page, pageSession) {
-		a.reloadSessions()
+		if a.vaultReady() {
+			a.reloadSessions()
+		}
 	}
 	if page == pageAudio {
 		a.loadDevices()
@@ -186,16 +193,25 @@ func dirSize(dir string) int64 {
 }
 
 func (a *App) frame() ui.Frame {
-	nav := []ui.NavEntry{
-		{ID: pageHome, Label: "Home", Glyph: ui.GlyphHome},
-		{ID: pageRecordings, Label: "Meetings", Glyph: ui.GlyphArticle},
-		{ID: pagePeople, Label: "People", Glyph: ui.GlyphPeople},
-		{ID: pageCalendar, Label: "Calendar", Glyph: ui.GlyphCalendar},
-		{ID: pageAudio, Label: "Audio", Glyph: ui.GlyphMic},
-		{ID: pageSettings, Label: "Settings", Glyph: ui.GlyphSettings},
-	}
-	if !a.cfg.SetupComplete {
-		nav = append([]ui.NavEntry{{ID: pageWelcome, Label: "Welcome", Glyph: ui.GlyphPower}}, nav...)
+	var nav []ui.NavEntry
+	if !a.vaultReady() {
+		if a.vaultState == vaultLocked || a.vaultState == vaultMissingData {
+			nav = []ui.NavEntry{{ID: pageUnlock, Label: "Unlock", Glyph: ui.GlyphPower}}
+		} else {
+			nav = []ui.NavEntry{{ID: pageWelcome, Label: "Welcome", Glyph: ui.GlyphPower}}
+		}
+	} else {
+		nav = []ui.NavEntry{
+			{ID: pageHome, Label: "Home", Glyph: ui.GlyphHome},
+			{ID: pageRecordings, Label: "Meetings", Glyph: ui.GlyphArticle},
+			{ID: pagePeople, Label: "People", Glyph: ui.GlyphPeople},
+			{ID: pageCalendar, Label: "Calendar", Glyph: ui.GlyphCalendar},
+			{ID: pageAudio, Label: "Audio", Glyph: ui.GlyphMic},
+			{ID: pageSettings, Label: "Settings", Glyph: ui.GlyphSettings},
+		}
+		if !a.cfg.SetupComplete {
+			nav = append([]ui.NavEntry{{ID: pageWelcome, Label: "Welcome", Glyph: ui.GlyphPower}}, nav...)
+		}
 	}
 	selected := a.page
 	if id, ok := strings.CutPrefix(selected, pageSession); ok {
@@ -206,6 +222,8 @@ func (a *App) frame() ui.Frame {
 	}
 	var page ui.Node
 	switch {
+	case a.page == pageUnlock:
+		page = a.unlockPage()
 	case a.page == pageWelcome:
 		page = a.welcomePage()
 	case a.page == pageRecordings:
@@ -233,13 +251,27 @@ func (a *App) frame() ui.Frame {
 		id := a.rec.sess.Meta.ID
 		onStatus = func() { a.go_(pageSession + id) }
 	}
-	f := ui.Frame{Nav: nav, Selected: selected, OnNav: a.go_, Page: page, PageID: a.page,
+	f := ui.Frame{Nav: nav, Selected: selected, OnNav: func(id string) {
+		if a.vaultReady() {
+			a.go_(id)
+		}
+	}, Page: page, PageID: a.page,
 		Status: a.sidebarStatus(), Live: a.rec != nil, OnStatus: onStatus,
 		LightTheme: a.cfg.LightTheme, OnToggleTheme: a.toggleTheme,
-		Debug: a.debugLines(), DebugCores: a.debugCores(), DebugGPU: gpu, DebugGPUShown: gpuShown, OnDebug: func() { a.go_(pageDebug) },
-		Update: a.updateBadge(), OnUpdate: func() { a.go_(pageUpdate) }}
+		Debug: a.debugLines(), DebugCores: a.debugCores(), DebugGPU: gpu, DebugGPUShown: gpuShown, OnDebug: func() {
+			if a.vaultReady() {
+				a.go_(pageDebug)
+			}
+		},
+		Update: a.updateBadge(), OnUpdate: func() {
+			if a.vaultReady() {
+				a.go_(pageUpdate)
+			}
+		}}
 	if a.uninstallAsk && a.page == pageSettings {
 		f.Modal = a.uninstallPopover()
+	} else if a.rotateModal && a.page == pageSettings {
+		f.Modal = a.rotateRecoveryPopover()
 	}
 	// A recording's player is docked at the bottom, always in reach.
 	if id, ok := strings.CutPrefix(a.page, pageSession); ok {
@@ -641,6 +673,7 @@ func (a *App) settingsPage() ui.Node {
 		}},
 		ui.Caption("Summaries"),
 		ui.Card{Gap: 2, Items: a.summarySettings()},
+		ui.Group(a.encryptionSettings()),
 		ui.Caption("App"),
 		ui.Card{Gap: 4, Items: []ui.Node{
 			ui.SettingRow{Label: "Interface scale", Detail: "Scales the window, floating notes, tray popover and notch", Control: a.uiScaleControl()},
@@ -662,38 +695,6 @@ func (a *App) settingsPage() ui.Node {
 		}},
 		ui.Space(8),
 	}, a.dangerSection()...)}
-}
-
-// --- welcome ------------------------------------------------------------
-
-func (a *App) welcomePage() ui.Node {
-	return ui.VStack{Gap: 12, Items: []ui.Node{
-		ui.Title("Welcome to flit"),
-		ui.Para{Text: "flit waits in the tray. When a meeting app starts using your microphone, it offers to record the meeting, then transcribes your voice and the others' separately, on this PC. Nothing leaves your computer.", Muted: true},
-		ui.Space(4),
-		ui.Card{Gap: 2, Items: []ui.Node{
-			ui.SettingRow{Label: "What's your name?", Detail: "Helps flit transcribe your name and spot your tasks", Control: a.nameFields("welcome:name")},
-			ui.Divider{},
-			ui.SettingRow{Label: "Your meetings are mostly in", Control: a.languageControl("welcome:lang")},
-			ui.Divider{},
-			ui.Toggle{ID: "welcome:autostart", Label: "Start with Windows", Detail: "Recommended: flit can only notice meetings while it runs", On: install.AutoStartEnabled(), OnChange: func(on bool) {
-				_ = install.SetAutoStart(on)
-				a.invalidate()
-			}},
-			ui.Divider{},
-			a.welcomeGPURow(),
-		}},
-		ui.Space(4),
-		ui.Caption("Speech models"),
-		ui.Para{Text: "Downloaded once, all at the same time, and kept on this PC. You can finish setting up meanwhile.", Muted: true, Small: true},
-		ui.Group(a.modelCards(false)),
-		ui.Space(4),
-		ui.HStack{Right: true, Items: []ui.Node{ui.Button{ID: "welcome:done", Label: "Done", Glyph: ui.GlyphCheck, Primary: true, OnClick: func() {
-			a.cfg.SetupComplete = true
-			a.save()
-			a.go_(pageHome)
-		}}}},
-	}}
 }
 
 func shortenPath(p string) string {
