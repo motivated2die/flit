@@ -52,6 +52,7 @@ const (
 	GlyphFileTextAI     = "file-text-ai"
 	GlyphSearch         = "search"
 	GlyphPeople         = "users"
+	GlyphUser           = "user"
 	GlyphPower          = "power"
 	GlyphUp             = "chevron-up"
 	glyphPlayLine       = "player-play" // outline, for quiet buttons
@@ -999,6 +1000,74 @@ func (r ChoiceRow) Layout(c *Ctx, x, y, w float32) float32 {
 	})
 	if r.OnClick != nil {
 		c.Click(r.ID, row, r.OnClick)
+	}
+	return h
+}
+
+// PersonHeader is the compact header row of a collapsible person card: a left
+// glyph, an inline-editable Title node over a muted Detail line, and a chevron
+// shown on hover or while expanded. Clicking outside Title triggers OnToggle.
+type PersonHeader struct {
+	ID       string
+	NameID   string
+	Glyph    string
+	Title    Node
+	Detail   string
+	Expanded bool
+	OnToggle func()
+}
+
+func (p PersonHeader) Layout(c *Ctx, x, y, w float32) float32 {
+	h := c.Px(46)
+	row := RectF{x - c.Px(8), y - c.Px(4), x + w + c.Px(8), y + h + c.Px(4)}
+	if !c.Visible(row) {
+		return h
+	}
+	hover := c.Hover == p.ID || c.Hover == p.NameID || strings.HasPrefix(c.Hover, p.ID+":")
+	iconR := RectF{x, y, x + c.Px(20), y + h}
+	tx := x + c.Px(30)
+	chevW := c.Px(24)
+	chevR := RectF{x + w - chevW, y, x + w, y + h}
+	cw := max(0, chevR.L-c.Px(8)-tx)
+	detailR := RectF{tx, y + c.Px(27), chevR.L - c.Px(8), y + h}
+	c.Draw(func(cv Canvas) {
+		if hover && !p.Expanded {
+			cv.RoundRect(row, c.Px(8), RGBA(ColCardHover, 0.55))
+		}
+		if p.Glyph != "" {
+			gc := col(ColMuted)
+			if hover || p.Expanded {
+				gc = col(ColText)
+			}
+			DrawIcon(cv, p.Glyph, iconR, c.Px(18), gc)
+		}
+		if p.Detail != "" {
+			cv.Text(p.Detail, detailR, c.F(fontSmall), col(ColMuted))
+		}
+		if hover || p.Expanded {
+			g := GlyphDown
+			cc := col(ColMuted)
+			if p.Expanded {
+				g = GlyphUp
+			}
+			if hover {
+				cc = col(ColText)
+			}
+			DrawIcon(cv, g, chevR, c.Px(16), cc)
+		}
+	})
+	hits := len(c.hits)
+	if p.Title != nil {
+		p.Title.Layout(c, tx, y, cw)
+	}
+	if p.OnToggle != nil {
+		hr := row
+		if len(c.clips) > 0 {
+			hr = row.Intersect(c.clips[len(c.clips)-1])
+		}
+		if hr.W() > 0 && hr.H() > 0 {
+			c.hits = append(c.hits[:hits], append([]Hit{{ID: p.ID, R: hr, OnClick: p.OnToggle}}, c.hits[hits:]...)...)
+		}
 	}
 	return h
 }

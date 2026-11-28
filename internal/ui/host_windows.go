@@ -230,6 +230,10 @@ func (h *host) paint() {
 		h.Invalidate()
 	}
 	c.Edit, c.StartEdit = h.edit, h.startEdit
+	c.ClearEdit = func() {
+		h.edit = nil
+		h.Invalidate()
+	}
 	c.Sel = h.sel
 	c.Focus = h.focus
 	c.Buttons = &h.buttons
@@ -571,7 +575,7 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 			}
 		}
 		if h.edit != nil {
-			if hit, ok := h.hitAt(lp); !ok || hit.ID != h.edit.ID {
+			if hit, ok := h.hitAt(lp); !ok || (hit.ID != h.edit.ID && !strings.HasPrefix(hit.ID, h.edit.ID+":")) {
 				h.CommitEdit() // clicking elsewhere saves
 			}
 		}
@@ -705,17 +709,50 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 			h.commitTab(keyDown(vkShift))
 			return 0, true
 		}
+		ctrl := keyDown(vkControl) && !keyDown(vkMenu)
 		switch wp {
 		case vkLeft:
-			e.Move(e.Caret - 1)
+			if ctrl {
+				e.MoveWordLeft()
+			} else {
+				e.Move(e.Caret - 1)
+			}
 		case vkRight:
-			e.Move(e.Caret + 1)
+			if ctrl {
+				e.MoveWordRight()
+			} else {
+				e.Move(e.Caret + 1)
+			}
+		case vkUp, vkDown:
+			if h.last != nil {
+				if sfn := h.last.suggester(e.ID); sfn != nil {
+					items := sfn(string(e.Text))
+					if n := min(len(items), 6); n > 0 {
+						if wp == vkDown {
+							e.Sel = (e.Sel + 1) % n
+						} else if e.Sel <= 0 {
+							e.Sel = n - 1
+						} else {
+							e.Sel--
+						}
+						e.Since = time.Now()
+						h.Invalidate()
+						return 0, true
+					}
+				}
+			}
+			return 0, false
 		case vkHome:
 			e.Move(0)
 		case vkEnd:
 			e.Move(len(e.Text))
 		case vkDelete:
-			e.Delete()
+			if ctrl {
+				e.DeleteWord()
+			} else {
+				e.Delete()
+			}
+			e.Sel = -1
 		default:
 			return 0, false // characters arrive as WM_CHAR
 		}
@@ -1028,7 +1065,7 @@ func (h *host) startEdit(id, value string, maxLen int) {
 	}
 	h.setFocus("") // a field takes the keyboard from an editor
 	text := []rune(value)
-	h.edit = &Editing{ID: id, Text: text, Caret: len(text), All: len(text) > 0, Since: time.Now(), Max: maxLen, Orig: value}
+	h.edit = &Editing{ID: id, Text: text, Caret: len(text), All: len(text) > 0, Since: time.Now(), Max: maxLen, Orig: value, Sel: -1}
 	h.Invalidate()
 }
 
@@ -1213,13 +1250,40 @@ func (h *host) typed(u uint16) {
 	e := h.edit
 	switch {
 	case u == 0x0D: // Enter
+		if e.Sel >= 0 && h.last != nil {
+			if sfn := h.last.suggester(e.ID); sfn != nil {
+				items := sfn(string(e.Text))
+				if e.Sel < len(items) {
+					item := items[e.Sel]
+					if item.OnSelect != nil {
+						next := h.last.nextOf(e.ID)
+						h.edit = nil
+						h.Invalidate()
+						item.OnSelect()
+						if next != "" {
+							h.focusAfterCommit(next)
+						}
+						return
+					}
+					e.Text = []rune(item.Label)
+					e.Caret = len(e.Text)
+					e.All = false
+				}
+			}
+		}
 		h.commitToNext()
 		return
 	case u == 0x1B: // Esc
 		h.CancelEdit()
 		return
+	case u == 0x7F: // Ctrl+Backspace arrives as ASCII DEL in WM_CHAR on Windows
+		e.BackspaceWord()
 	case u == 0x08: // Backspace
-		e.Backspace()
+		if keyDown(vkControl) && !keyDown(vkMenu) {
+			e.BackspaceWord()
+		} else {
+			e.Backspace()
+		}
 	case u == 0x01: // Ctrl+A
 		e.All = len(e.Text) > 0
 	case u == 0x16: // Ctrl+V
@@ -1241,6 +1305,7 @@ func (h *host) typed(u uint16) {
 	default:
 		return // other control keys
 	}
+	e.Sel = -1
 	e.Since = time.Now()
 	h.Invalidate()
 	h.changed()

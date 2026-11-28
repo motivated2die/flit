@@ -164,6 +164,7 @@ type Ctx struct {
 	// click on a field starts editing it (nil where nothing can be typed).
 	Edit      *Editing
 	StartEdit func(id, value string, maxLen int)
+	ClearEdit func()
 	inputs    []input
 	wantEdit  *input // a field asking to be edited as it is shown
 
