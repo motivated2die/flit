@@ -383,17 +383,15 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 	// Draw slash popover if caret is on an active /query.
-	var slashMenuX, slashMenuY float32
 	var slashMatches []notes.SlashCommand
 	if focused && !ed.HasSel() {
 		if slashMatches = ed.SlashMatches(); len(slashMatches) > 0 {
 			bi := min(ed.Caret.B, len(geoms)-1)
 			cx, ct, ch := geoms[bi].caret(ed.Caret.O)
-			slashMenuX = cx
-			slashMenuY = ct + ch + c.Px(4)
+			caretTop, caretBot := ct, ct+ch
 			clip := c.ClipRect()
 			c.Overlay(func(oc *Ctx) {
-				n.slashPopover(oc, slashMenuX, slashMenuY, clip, slashMatches, changed)
+				n.slashPopover(oc, cx, caretTop, caretBot, clip, slashMatches, changed)
 			})
 		}
 	}
@@ -635,23 +633,60 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 	return height
 }
 
-func (n NotesEditor) slashPopover(c *Ctx, anchorX, anchorY float32, clip RectF, matches []notes.SlashCommand, changed func(int)) {
+func (n NotesEditor) slashPopover(c *Ctx, anchorX, caretTop, caretBot float32, clip RectF, matches []notes.SlashCommand, changed func(int)) {
 	ed := n.Ed
-	pad := c.Px(6)
-	rowH := c.Px(28)
+	pad := c.Px(5)
+	rowH := c.Px(26)
+	gap := c.Px(4)
+	margin := c.Px(10)
 	popW := c.Px(228)
-	if clip.R > 0 && clip.R < 1e5 && anchorX+popW > clip.R-c.Px(16) {
-		anchorX = max(c.Px(16), clip.R-c.Px(16)-popW)
-	}
-	popH := float32(len(matches))*rowH + 2*pad
-	menuR := RectF{anchorX, anchorY, anchorX + popW, anchorY + popH}
-	rad := c.Px(10)
-	sel := max(0, min(len(matches)-1, ed.SlashSel))
 
-	c.HoverArea(n.ID+":slash:pop", menuR)
+	sel := max(0, min(len(matches)-1, ed.SlashSel))
+	start, visCount := 0, len(matches)
+	fullH := float32(len(matches))*rowH + 2*pad
+	menuY := caretBot + gap
+	popH := fullH
+
+	hasBounds := clip.R > clip.L && clip.R < 1e5 && clip.B > clip.T && clip.B < 1e5
+	if hasBounds {
+		popW = min(popW, max(c.Px(140), clip.W()-2*margin))
+		anchorX = max(clip.L+margin, min(anchorX, clip.R-margin-popW))
+
+		usableTop := clip.T + margin
+		usableBot := clip.B - margin
+		maxAvail := max(rowH+2*pad, usableBot-usableTop)
+		belowAvail := min(maxAvail, max(0, usableBot-max(usableTop, caretBot+gap)))
+		aboveAvail := min(maxAvail, max(0, min(usableBot, caretTop-gap)-usableTop))
+		above := fullH > belowAvail && (fullH <= aboveAvail || aboveAvail >= belowAvail)
+		avail := belowAvail
+		if above {
+			avail = aboveAvail
+		}
+		maxRows := max(1, int((avail-2*pad)/rowH))
+		if visCount > maxRows {
+			visCount = maxRows
+			start = max(0, min(len(matches)-visCount, max(0, sel-visCount+1)))
+		}
+		popH = float32(visCount)*rowH + 2*pad
+		if above {
+			menuY = caretTop - gap - popH
+		} else {
+			menuY = caretBot + gap
+		}
+		maxY := max(clip.T+margin, clip.B-margin-popH)
+		menuY = max(clip.T+margin, min(menuY, maxY))
+	}
+
+	menuR := RectF{anchorX, menuY, anchorX + popW, menuY + popH}
+	rad := c.Px(10)
+
+	// Absorb clicks on popover padding so neither the editor caret nor any
+	// floating toolbar drag area beneath receives them; item hits sit on top.
+	c.Click(n.ID+":slash:pop", menuR, func() {})
 	fRow := c.F(fontBody)
 	fHint := c.F(fontSmall)
 	inPad := c.Px(8)
+	hasScroll := visCount < len(matches)
 
 	type step struct {
 		id  string
@@ -660,10 +695,14 @@ func (n NotesEditor) slashPopover(c *Ctx, anchorX, anchorY float32, clip RectF, 
 		idx int
 	}
 	var steps []step
-	cy := anchorY + pad
-	for idx, cmd := range matches {
-		rr := RectF{anchorX + pad, cy, anchorX + popW - pad, cy + rowH}
-		steps = append(steps, step{id: n.ID + ":slash:" + cmd.ID, cmd: cmd, r: rr, idx: idx})
+	cy := menuY + pad
+	rightInset := pad
+	if hasScroll {
+		rightInset += c.Px(5)
+	}
+	for j, cmd := range matches[start : start+visCount] {
+		rr := RectF{anchorX + pad, cy, anchorX + popW - rightInset, cy + rowH}
+		steps = append(steps, step{id: n.ID + ":slash:" + cmd.ID, cmd: cmd, r: rr, idx: start + j})
 		cy += rowH
 	}
 
@@ -690,6 +729,16 @@ func (n NotesEditor) slashPopover(c *Ctx, anchorX, anchorY float32, clip RectF, 
 				rx -= dw
 			}
 			cv.Text(st.cmd.Name, RectF{lx, st.r.T, rx, st.r.B}, fRow, col(ColText))
+		}
+		if hasScroll {
+			trackT := menuR.T + pad
+			trackH := max(c.Px(8), menuR.H()-2*pad)
+			thumbH := max(c.Px(12), trackH*float32(visCount)/float32(len(matches)))
+			frac := float32(start) / float32(len(matches)-visCount)
+			thumbY := trackT + (trackH-thumbH)*frac
+			tw := max(2, c.Px(3))
+			tr := RectF{menuR.R - c.Px(3) - tw, thumbY, menuR.R - c.Px(3), thumbY + thumbH}
+			cv.RoundRect(tr, tw/2, RGBA(ColText, 0.28))
 		}
 	})
 

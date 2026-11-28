@@ -403,3 +403,61 @@ func TestNotesEditorSlashPopover(t *testing.T) {
 		t.Fatalf("Enter on /to should apply Task, got %v", ed.Doc.Blocks[0].Kind)
 	}
 }
+
+func TestNotesEditorSlashPopoverFlipAndWindow(t *testing.T) {
+	// 1. Caret near the bottom of a 420x440 viewport flips popover above the caret.
+	ed := notes.NewEditor(notes.Doc{})
+	ed.Type("/")
+
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	c.Focus = "notes"
+	clip := RectF{0, 0, 420, 440}
+	c.PushClip(clip)
+	NotesEditor{ID: "notes", Ed: ed, Toolbar: true, Pinned: true, OnPin: func() {}}.Layout(c, 12, 340, 396)
+	c.PopClip()
+	c.FlushOverlays()
+
+	pop, ok := c.HitByID("notes:slash:pop")
+	if !ok {
+		t.Fatal("expected slash popover hit")
+	}
+	if pop.R.L < clip.L || pop.R.T < clip.T || pop.R.R > clip.R || pop.R.B > clip.B {
+		t.Fatalf("popover %+v spills outside %+v", pop.R, clip)
+	}
+	if pop.R.B > 390 {
+		t.Errorf("expected popover flipped above bottom caret (~386), got pop.R.B=%.1f", pop.R.B)
+	}
+
+	// 2. Compact viewport (380x220) windows items and scrolls window down on MoveSlash.
+	cSmall := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	cSmall.Focus = "notes"
+	small := RectF{0, 0, 380, 220}
+	cSmall.PushClip(small)
+	NotesEditor{ID: "notes", Ed: ed}.Layout(cSmall, 12, 175, 356)
+	cSmall.PopClip()
+	cSmall.FlushOverlays()
+
+	popSmall, ok := cSmall.HitByID("notes:slash:pop")
+	if !ok {
+		t.Fatal("expected compact slash popover hit")
+	}
+	if popSmall.R.T < small.T || popSmall.R.B > small.B {
+		t.Fatalf("compact popover %+v outside %+v", popSmall.R, small)
+	}
+	lastCmd := notes.SlashCommands[len(notes.SlashCommands)-1].ID
+	if _, ok := cSmall.HitByID("notes:slash:" + lastCmd); ok {
+		t.Fatalf("expected last command %q scrolled out of initial compact window", lastCmd)
+	}
+	for range notes.SlashCommands[:len(notes.SlashCommands)-1] {
+		ed.MoveSlash(1)
+	}
+	cMoved := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	cMoved.Focus = "notes"
+	cMoved.PushClip(small)
+	NotesEditor{ID: "notes", Ed: ed}.Layout(cMoved, 12, 175, 356)
+	cMoved.PopClip()
+	cMoved.FlushOverlays()
+	if _, ok := cMoved.HitByID("notes:slash:" + lastCmd); !ok {
+		t.Fatalf("expected last command %q visible after MoveSlash down", lastCmd)
+	}
+}
