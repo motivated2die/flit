@@ -1339,3 +1339,82 @@ func TestOrphanPersonPrunedAndSessionUI(t *testing.T) {
 		t.Fatal("closePopover should close copyMenuOpen")
 	}
 }
+
+func TestRecordingsPageAgeGroupsAndNoTopButtons(t *testing.T) {
+	// 1. Verify exact Monday-Sunday calendar-week boundaries in groupSessionsByAge.
+	loc := time.Local
+	wed := time.Date(2026, 11, 25, 14, 0, 0, 0, loc) // Wednesday; week starts Mon Nov 23
+	mk := func(id string, when time.Time) *session.Session {
+		return &session.Session{Meta: session.Meta{ID: id, Started: when}}
+	}
+	w0 := mk("w0", time.Date(2026, 11, 23, 0, 0, 0, 0, loc))     // Monday 00:00 this week
+	w1 := mk("w1", time.Date(2026, 11, 22, 23, 59, 0, 0, loc))   // Sunday 23:59 last week
+	w2 := mk("w2", time.Date(2026, 11, 16, 0, 0, 0, 0, loc))     // Monday 00:00 last week
+	old := mk("old", time.Date(2026, 11, 15, 23, 59, 0, 0, loc)) // Sunday before last week
+	thisW, lastW, older := groupSessionsByAge([]*session.Session{w0, w1, w2, old}, wed)
+	if len(thisW) != 1 || thisW[0].Meta.ID != "w0" {
+		t.Fatalf("thisWeek = %+v, want [w0]", thisW)
+	}
+	if len(lastW) != 2 || lastW[0].Meta.ID != "w1" || lastW[1].Meta.ID != "w2" {
+		t.Fatalf("lastWeek = %+v, want [w1, w2]", lastW)
+	}
+	if len(older) != 1 || older[0].Meta.ID != "old" {
+		t.Fatalf("older = %+v, want [old]", older)
+	}
+
+	// 2. Verify recordingsPage() drops top Open folder / Free up space buttons and renders week groups.
+	a := testApp(t)
+	if len(a.sessions) < 3 {
+		t.Fatalf("need at least 3 sessions, got %d", len(a.sessions))
+	}
+	now := time.Now().Local()
+	weekStart := startOfWeek(now)
+	a.sessions[0].Meta.Started = weekStart.Add(2 * time.Hour) // this week
+	a.sessions[1].Meta.Started = weekStart.AddDate(0, 0, -2)  // last week
+	a.sessions[2].Meta.Started = weekStart.AddDate(0, 0, -14) // older
+	for i := 3; i < len(a.sessions); i++ {
+		a.sessions[i].Meta.Started = weekStart.AddDate(0, 0, -21)
+	}
+
+	m, err := ui.D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	page := a.recordingsPage()
+	c := ui.NewCtx(1, m, now, "", "", nil)
+	ui.Root(c, page, 800, 900)
+	if _, ok := c.HitByID("rec:folder"); ok {
+		t.Fatal("rec:folder button should not exist on Meetings page")
+	}
+	if _, ok := c.HitByID("rec:clean"); ok {
+		t.Fatal("rec:clean button should not exist on Meetings page")
+	}
+
+	// Check ordering inside VStack: Title, Para, searchBar, card (this week), Space, Caption("Last week"), card, Space, Caption("Older meetings"), card.
+	vs, ok := page.(ui.VStack)
+	if !ok {
+		t.Fatalf("recordingsPage type = %T, want ui.VStack", page)
+	}
+	var seq []string
+	for _, it := range vs.Items {
+		switch x := it.(type) {
+		case ui.Caption:
+			seq = append(seq, "cap:"+string(x))
+		case ui.Card:
+			seq = append(seq, "card")
+		}
+	}
+	wantSeq := []string{"card", "cap:Last week", "card", "cap:Older meetings", "card"}
+	if strings.Join(seq, "|") != strings.Join(wantSeq, "|") {
+		t.Fatalf("section sequence = %v, want %v", seq, wantSeq)
+	}
+
+	// Empty group's caption is omitted when no sessions exist in that bucket.
+	a.sessions = []*session.Session{a.sessions[0]}
+	vsSingle := a.recordingsPage().(ui.VStack)
+	for _, it := range vsSingle.Items {
+		if capNode, ok := it.(ui.Caption); ok {
+			t.Fatalf("unexpected caption %q when only this week has meetings", capNode)
+		}
+	}
+}

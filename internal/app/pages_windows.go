@@ -291,11 +291,6 @@ func (a *App) recordingsPage() ui.Node {
 	}
 	items = append(items,
 		ui.Para{Text: n + " · " + sysinfo.Bytes(uint64(a.storage)) + " on disk. Settings can free up space; a meeting's page can delete its audio or all of it.", Muted: true},
-		ui.HStack{Gap: 8, Items: []ui.Node{
-			ui.Button{ID: "rec:folder", Label: "Open folder", Glyph: ui.GlyphFolder, OnClick: func() { openFolder(session.Root(a.dataDir)) }},
-			ui.Button{ID: "rec:clean", Label: "Free up space", OnClick: func() { a.go_(pageSettings) }},
-		}},
-		ui.Space(4),
 		a.searchBar())
 	found, snippets := a.searchSessions()
 	if strings.TrimSpace(a.search) != "" {
@@ -311,10 +306,49 @@ func (a *App) recordingsPage() ui.Node {
 		}
 		items = append(items, ui.Para{Text: line, Muted: true, Small: true})
 	}
-	if len(found) > 0 {
-		items = append(items, a.recordingRows(found, "rec", snippets))
+	thisWeek, lastWeek, older := groupSessionsByAge(found, time.Now())
+	hasAbove := false
+	addGroup := func(title string, group []*session.Session) {
+		if len(group) == 0 {
+			return
+		}
+		if title != "" {
+			if hasAbove {
+				items = append(items, ui.Space(4))
+			}
+			items = append(items, ui.Caption(title))
+		}
+		items = append(items, a.recordingRows(group, "rec", snippets))
+		hasAbove = true
 	}
-	return ui.VStack{Gap: 12, Items: items}
+	addGroup("", thisWeek)
+	addGroup("Last week", lastWeek)
+	addGroup("Older meetings", older)
+	return ui.VStack{Gap: 10, Items: items}
+}
+
+func startOfWeek(t time.Time) time.Time {
+	lt := t.Local()
+	offset := (int(lt.Weekday()) + 6) % 7 // Monday = 0 .. Sunday = 6
+	y, m, d := lt.Date()
+	return time.Date(y, m, d-offset, 0, 0, 0, 0, lt.Location())
+}
+
+func groupSessionsByAge(list []*session.Session, now time.Time) (thisWeek, lastWeek, older []*session.Session) {
+	thisWeekStart := startOfWeek(now)
+	lastWeekStart := thisWeekStart.AddDate(0, 0, -7)
+	for _, s := range list {
+		started := s.Meta.Started.Local()
+		switch {
+		case !started.Before(thisWeekStart):
+			thisWeek = append(thisWeek, s)
+		case !started.Before(lastWeekStart):
+			lastWeek = append(lastWeek, s)
+		default:
+			older = append(older, s)
+		}
+	}
+	return thisWeek, lastWeek, older
 }
 
 // searchBar is the Meetings page's search field and what it searches.
