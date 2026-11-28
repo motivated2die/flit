@@ -97,6 +97,9 @@ type Hit struct {
 	// editor marks a multi-line editor (Ctx.Editor): a click focuses it
 	// and goes to its Press, under an I-beam.
 	editor bool
+	// ibeam marks a single-line TextField hit area that shows an I-beam cursor
+	// without entering multi-paragraph text selection on mouse-down.
+	ibeam bool
 }
 
 // clickable reports whether the hit does something on a click (a hover
@@ -164,6 +167,7 @@ type Ctx struct {
 	// click on a field starts editing it (nil where nothing can be typed).
 	Edit      *Editing
 	StartEdit func(id, value string, maxLen int)
+	PlaceEdit func(id, value string, maxLen, caret int)
 	ClearEdit func()
 	inputs    []input
 	wantEdit  *input // a field asking to be edited as it is shown
@@ -344,6 +348,18 @@ func (c *Ctx) ClickAt(id string, r RectF, fn func(x, y float32)) {
 		}
 	}
 	c.hits = append(c.hits, Hit{ID: id, R: r, OnClickAt: fn})
+}
+
+// ClickField makes r clickable under an I-beam cursor, running onClickAt for
+// pointer clicks and keeping onClick for programmatic test callers.
+func (c *Ctx) ClickField(id string, r RectF, onClick func(), onClickAt func(x, y float32)) {
+	if len(c.clips) > 0 {
+		r = r.Intersect(c.clips[len(c.clips)-1])
+		if r.W() <= 0 || r.H() <= 0 {
+			return
+		}
+	}
+	c.hits = append(c.hits, Hit{ID: id, R: r, OnClick: onClick, OnClickAt: onClickAt, ibeam: true})
 }
 
 // Drag makes r a target that follows the pointer while the button is held

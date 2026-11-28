@@ -374,8 +374,6 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 		hasInline := value == "" && !meta.Confirmed && !meta.AutoTagged && len(meta.Candidates) > 0 && meta.Candidates[0].Confidence >= minInlineSuggestConfidence
 		if meta.AutoTagged && meta.Confidence > 0 {
 			detail += fmt.Sprintf(" · %d%% auto-matched", meta.Confidence)
-		} else if hasInline {
-			detail += fmt.Sprintf(" · %d%% match", meta.Candidates[0].Confidence)
 		}
 		if meta.Contaminated {
 			detail += " · Mixed voices (not fingerprinted)"
@@ -445,6 +443,7 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 		if hasInline {
 			top := meta.Candidates[0]
 			field.InlineSuggest = top.PersonName
+			field.InlineSuggestDetail = fmt.Sprintf("%d%%", top.Confidence)
 			field.OnAccept = func() {
 				a.assignSpeakerPerson(s, sp.Track, sp.Speaker, top.PersonID, top.PersonName)
 			}

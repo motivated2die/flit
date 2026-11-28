@@ -57,8 +57,9 @@ type host struct {
 	clickY       float32
 	clickTouched bool     // the pointer moved off the click since (a drag)
 	edit         *Editing // the text field being typed in
-	hand         bool     // the hovered hit is clickable
-	surrogate    uint16   // the first half of a character outside the BMP
+	editClickAt  time.Time
+	hand         bool   // the hovered hit is clickable
+	surrogate    uint16 // the first half of a character outside the BMP
 	// focus is the multi-line editor with the keyboard ("" none); edDrag:
 	// the button is down in it, selecting; goalX: where Up/Down aim.
 	focus  string
@@ -229,7 +230,7 @@ func (h *host) paint() {
 		h.scroll[id] = to
 		h.Invalidate()
 	}
-	c.Edit, c.StartEdit = h.edit, h.startEdit
+	c.Edit, c.StartEdit, c.PlaceEdit = h.edit, h.startEdit, h.placeEdit
 	c.ClearEdit = func() {
 		h.edit = nil
 		h.Invalidate()
@@ -536,7 +537,7 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		id, hand, ibeam := "", false, false
 		if hit, ok := h.hitAt(lp); ok {
-			id, hand, ibeam = hit.ID, hit.clickable(), hit.text || hit.editor
+			id, hand, ibeam = hit.ID, hit.clickable(), hit.text || hit.editor || hit.ibeam
 		}
 		h.hand, h.ibeam = hand, ibeam
 		if id != h.hover {
@@ -1066,6 +1067,36 @@ func (h *host) startEdit(id, value string, maxLen int) {
 	h.setFocus("") // a field takes the keyboard from an editor
 	text := []rune(value)
 	h.edit = &Editing{ID: id, Text: text, Caret: len(text), All: len(text) > 0, Since: time.Now(), Max: maxLen, Orig: value, Sel: -1}
+	h.editClickAt = time.Time{}
+	h.Invalidate()
+}
+
+// placeEdit puts the caret at rune position caret inside field id (starting
+// editing if needed; a rapid second click selects all text).
+func (h *host) placeEdit(id, value string, maxLen, caret int) {
+	now := time.Now()
+	if h.edit != nil && h.edit.ID == id {
+		dt, _, _ := procGetDoubleClickTime.Call()
+		if !h.editClickAt.IsZero() && now.Sub(h.editClickAt) <= time.Duration(dt)*time.Millisecond {
+			h.edit.All = len(h.edit.Text) > 0
+			h.edit.Caret = len(h.edit.Text)
+			h.editClickAt = time.Time{}
+		} else {
+			h.edit.Move(caret)
+			h.editClickAt = now
+		}
+		h.edit.Since = now
+		h.Invalidate()
+		return
+	}
+	if h.edit != nil {
+		h.CommitEdit()
+	}
+	h.setFocus("")
+	text := []rune(value)
+	pos := max(0, min(len(text), caret))
+	h.edit = &Editing{ID: id, Text: text, Caret: pos, All: false, Since: now, Max: maxLen, Orig: value, Sel: -1}
+	h.editClickAt = now
 	h.Invalidate()
 }
 

@@ -167,16 +167,20 @@ func TestTextFieldInlineSuggestAcceptEditAndHeading(t *testing.T) {
 	c := NewCtx(1, m, time.Now(), "", "", nil)
 	c.StartEdit = func(id, value string, _ int) { edited = id + "=" + value }
 	Root(c, TextField{
-		ID:            "spk:1",
-		InlineSuggest: "Alice",
-		ShowEditIcon:  true,
-		OnAccept:      func() { accepted = true },
-		W:             220,
+		ID:                  "spk:1",
+		InlineSuggest:       "Alice",
+		InlineSuggestDetail: "76%",
+		ShowEditIcon:        true,
+		OnAccept:            func() { accepted = true },
+		W:                   220,
 	}, 400, 200)
 
 	accHit, ok := c.HitByID("spk:1:accept")
 	if !ok || accHit.OnClick == nil {
 		t.Fatal("missing inline accept hit")
+	}
+	if accHit.R.W() != accHit.R.H() {
+		t.Fatalf("accept button should be square: w=%.1f h=%.1f", accHit.R.W(), accHit.R.H())
 	}
 	accHit.OnClick()
 	if !accepted {
@@ -187,9 +191,51 @@ func TestTextFieldInlineSuggestAcceptEditAndHeading(t *testing.T) {
 	if !ok || editHit.OnClick == nil {
 		t.Fatal("missing inline edit icon hit")
 	}
+	if editHit.R.W() != editHit.R.H() {
+		t.Fatalf("edit button should be square: w=%.1f h=%.1f", editHit.R.W(), editHit.R.H())
+	}
+	// Right, top, and bottom margins of the rightmost square button must be equal.
+	topMargin := editHit.R.T
+	bottomMargin := 32 - editHit.R.B
+	rightMargin := 220 - editHit.R.R
+	if topMargin != bottomMargin || topMargin != rightMargin {
+		t.Fatalf("square margins differ: top=%.1f bottom=%.1f right=%.1f", topMargin, bottomMargin, rightMargin)
+	}
 	editHit.OnClick()
 	if edited != "spk:1=Alice" {
 		t.Fatalf("edit click started %q, want %q", edited, "spk:1=Alice")
+	}
+
+	// Precise click-to-place caret puts cursor at clicked character or end of text.
+	var placedPos int = -1
+	var placedVal string
+	cPlace := NewCtx(1, m, time.Now(), "", "", nil)
+	cPlace.StartEdit = func(string, string, int) {}
+	cPlace.PlaceEdit = func(id, value string, _ int, caret int) {
+		placedVal = value
+		placedPos = caret
+	}
+	Root(cPlace, TextField{
+		ID:    "place",
+		Value: "Alice Cooper",
+		W:     220,
+	}, 400, 200)
+	placeHit, ok := cPlace.HitByID("place")
+	if !ok || placeHit.OnClickAt == nil || !placeHit.ibeam {
+		t.Fatalf("expected ibeam ClickField hit, got %+v (ok=%v)", placeHit, ok)
+	}
+	placeHit.OnClickAt(2, 16)
+	if placedVal != "Alice Cooper" || placedPos != 0 {
+		t.Fatalf("left-edge click gave val=%q pos=%d, want 0", placedVal, placedPos)
+	}
+	placeHit.OnClickAt(210, 16)
+	if placedPos != len("Alice Cooper") {
+		t.Fatalf("right-edge click gave pos=%d, want %d", placedPos, len("Alice Cooper"))
+	}
+	midX := 10 + m.TextWidth("Alice", fontBody)
+	placeHit.OnClickAt(midX, 16)
+	if placedPos != 5 {
+		t.Fatalf("middle click at x=%.1f gave pos=%d, want 5", midX, placedPos)
 	}
 
 	// Heading mode renders compact inline heading and creates PersonHeader hits cleanly.

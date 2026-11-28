@@ -166,10 +166,13 @@ type TextField struct {
 	// InlineSuggest, when non-empty and Value is empty, pre-fills the field
 	// with a muted suggestion that can be confirmed via OnAccept or edited.
 	InlineSuggest string
-	W             float32 // logical pixels; 0 = all the width there is
-	Round         bool    // fully rounded ends (a pill), as inside another pill
-	H             float32 // logical pixels; 0 = 32
-	MaxLen        int
+	// InlineSuggestDetail, when non-empty, appears muted after InlineSuggest
+	// (for example "74%") while unconfirmed so it isn't part of the edited text.
+	InlineSuggestDetail string
+	W                   float32 // logical pixels; 0 = all the width there is
+	Round               bool    // fully rounded ends (a pill), as inside another pill
+	H                   float32 // logical pixels; 0 = 32
+	MaxLen              int
 	// Title shows the field as a page title that is edited in place: no
 	// box until hovered or edited.
 	Title bool
@@ -268,23 +271,32 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 	clear := RectF{}
 	acceptRect := RectF{}
 	editRect := RectF{}
+	var btnR float32
 	hasText := t.Value != "" || (edit != nil && len(edit.Text) > 0)
+	trailW := float32(0)
 	if t.OnClear != nil && hasText {
 		clear = RectF{r.R - c.Px(30), r.T, r.R - c.Px(4), r.B}
-	} else if !inline && edit == nil {
-		slotW := c.Px(22)
-		rx := r.R - c.Px(4)
+		trailW = clear.W() + c.Px(4)
+	} else if !inline && edit == nil && (t.ShowEditIcon || (t.OnAccept != nil && t.InlineSuggest != "" && t.Value == "")) {
+		m := min(c.Px(4), max(c.Px(2), (h-c.Px(16))/2))
+		btnS := max(c.Px(16), h-2*m)
+		btnR = max(c.Px(4), radius-m)
+		if t.Round {
+			btnR = btnS / 2
+		}
+		rx := r.R - m
 		if t.ShowEditIcon {
-			editRect = RectF{rx - slotW, r.T, rx, r.B}
-			rx -= slotW
+			editRect = RectF{rx - btnS, r.T + m, rx, r.B - m}
+			rx -= btnS
 		}
 		if t.OnAccept != nil && t.InlineSuggest != "" && t.Value == "" {
-			acceptRect = RectF{rx - slotW, r.T, rx, r.B}
+			if editRect.W() > 0 {
+				rx -= c.Px(2)
+			}
+			acceptRect = RectF{rx - btnS, r.T + m, rx, r.B - m}
+			rx -= btnS
 		}
-	}
-	trailW := clear.W() + acceptRect.W() + editRect.W()
-	if trailW > 0 {
-		trailW += c.Px(4)
+		trailW = (r.R - rx) + c.Px(6)
 	}
 	// Keep the caret in view: shift long text left.
 	var shift, caretX, selW float32
@@ -297,6 +309,8 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 			selW = c.M.TextWidth(text, f)
 		}
 	}
+	inner := RectF{r.L + pad + lead, r.T, r.R - max(pad, trailW), r.B}
+	tx := inner.L - shift
 	blinkOn := edit != nil && c.Now.Sub(edit.Since)%time.Second < 600*time.Millisecond
 	c.Draw(func(cv Canvas) {
 		bg := col(ColControl)
@@ -331,7 +345,7 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 		if acceptRect.W() > 0 {
 			gc := col(ColMuted)
 			if c.Hover == t.ID+":accept" {
-				cv.RoundRect(acceptRect.Inset(c.Px(2)), c.Px(5), RGBA(ColText, 0.14))
+				cv.RoundRect(acceptRect, btnR, RGBA(ColText, 0.14))
 				gc = col(ColText)
 			}
 			DrawIcon(cv, GlyphCheck, acceptRect, c.Px(14), gc)
@@ -342,21 +356,28 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 				gc = col(ColMuted)
 			}
 			if c.Hover == t.ID+":edit" {
-				cv.RoundRect(editRect.Inset(c.Px(2)), c.Px(5), RGBA(ColText, 0.12))
+				cv.RoundRect(editRect, btnR, RGBA(ColText, 0.12))
 				gc = col(ColText)
 			}
 			DrawIcon(cv, GlyphEdit, editRect, c.Px(13), gc)
 		}
-		inner := RectF{r.L + pad + lead, r.T, r.R - max(pad, trailW), r.B}
 		cv.PushClip(inner)
-		tx := inner.L - shift
 		if selW > 0 {
 			cv.RoundRect(RectF{tx - c.Px(1), r.T + c.Px(7), tx + selW + c.Px(1), r.B - c.Px(7)}, c.Px(3), RGBA(ColText, 0.22))
 		}
-		cv.Text(text, RectF{tx, r.T, tx + max(inner.W(), c.M.TextWidth(text, f)+c.Px(4)), r.B}, f, color)
+		nameW := c.M.TextWidth(text, f)
+		cv.Text(text, RectF{tx, r.T, tx + max(inner.W(), nameW+c.Px(4)), r.B}, f, color)
+		if edit == nil && t.Value == "" && t.InlineSuggest != "" && t.InlineSuggestDetail != "" {
+			df := c.F(fontSmall)
+			dx := tx + nameW + c.Px(6)
+			dw := c.M.TextWidth(t.InlineSuggestDetail, df)
+			if dx+dw <= inner.R {
+				cv.Text(t.InlineSuggestDetail, RectF{dx, r.T, inner.R, r.B}, df, col(ColFaint))
+			}
+		}
 		if inline && hover && edit == nil {
 			// A pencil after the title says it can be renamed.
-			px := tx + c.M.TextWidth(text, f) + c.Px(8)
+			px := tx + nameW + c.Px(8)
 			isz := c.Px(16)
 			if t.Heading {
 				isz = c.Px(14)
@@ -374,7 +395,19 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 		if value == "" && t.InlineSuggest != "" {
 			value = t.InlineSuggest
 		}
-		c.Click(t.ID, r, func() { c.StartEdit(t.ID, value, max_) })
+		editRunes := []rune(value)
+		if edit != nil {
+			editRunes = edit.Text
+		}
+		metrics := c.M
+		c.ClickField(t.ID, r, func() { c.StartEdit(t.ID, value, max_) }, func(px, _ float32) {
+			pos := caretAtX(editRunes, f, tx, px, metrics)
+			if c.PlaceEdit != nil {
+				c.PlaceEdit(t.ID, value, max_, pos)
+				return
+			}
+			c.StartEdit(t.ID, value, max_)
+		})
 		c.inputs = append(c.inputs, input{id: t.ID, value: value, max: max_, commit: t.OnCommit, change: t.OnChange, suggest: t.Suggestions, next: t.Next, tabNext: t.TabNext, tabPrev: t.TabPrev})
 		if t.Focus && edit == nil {
 			c.wantEdit = &input{id: t.ID, value: value, max: max_}
@@ -409,6 +442,31 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 	return h
+}
+
+func caretAtX(runes []rune, f Font, tx, px float32, m Metrics) int {
+	if len(runes) == 0 || m == nil || px <= tx {
+		return 0
+	}
+	target := px - tx
+	lo, hi := 0, len(runes)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if m.TextWidth(string(runes[:mid]), f) < target {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == 0 {
+		return 0
+	}
+	wPrev := m.TextWidth(string(runes[:lo-1]), f)
+	wCur := m.TextWidth(string(runes[:lo]), f)
+	if target-wPrev <= wCur-target {
+		return lo - 1
+	}
+	return lo
 }
 
 func (t TextField) layoutSuggestions(c *Ctx, anchor RectF, items []Suggestion, sel int) {
