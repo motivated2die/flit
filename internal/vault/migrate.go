@@ -5,7 +5,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
+
+var (
+	migrateMapMu sync.Mutex
+	migrateLocks = map[string]*sync.Mutex{}
+)
+
+func lockMigrateDir(dataDir string) func() {
+	norm := normalizePath(dataDir)
+	migrateMapMu.Lock()
+	mu := migrateLocks[norm]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		migrateLocks[norm] = mu
+	}
+	migrateMapMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
 
 var wholeSessionFiles = map[string]bool{
 	"meta.json":            true,
@@ -40,6 +59,7 @@ func MigrateDir(dataDir string, v *Vault, skipSessionIDs map[string]bool) (int, 
 	if v == nil {
 		return 0, ErrVaultLocked
 	}
+	defer lockMigrateDir(dataDir)()
 	encrypted := 0
 	var errs []error
 

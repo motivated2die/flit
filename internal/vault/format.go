@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 )
@@ -799,12 +800,12 @@ func (v *Vault) streamEncryptChunkedFromFile(srcPath, dstPath string) error {
 	if err != nil {
 		return err
 	}
-	tmp := dstPath + ".enc.tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(dstPath), filepath.Base(dstPath)+".*.enc.tmp")
 	if err != nil {
 		src.Close()
 		return err
 	}
+	tmp := f.Name()
 	cw, err := v.NewChunkedWriter(f)
 	if err != nil {
 		src.Close()
@@ -837,12 +838,12 @@ func (v *Vault) streamEncryptAppendFromFile(srcPath, dstPath string) error {
 	if err != nil {
 		return err
 	}
-	tmp := dstPath + ".enc.tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(dstPath), filepath.Base(dstPath)+".*.enc.tmp")
 	if err != nil {
 		src.Close()
 		return err
 	}
+	tmp := f.Name()
 	sw, err := v.NewStreamWriter(f)
 	if err != nil {
 		src.Close()
