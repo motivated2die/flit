@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"time"
 	"unsafe"
 
@@ -57,7 +58,7 @@ const (
 	monitorPrimary   = 1
 	timerFrame       = 1
 	frameFast        = 15 // ms, while something moves
-	frameSlow        = 80 // ms, for the pulse, the clock and the levels
+	frameSlow        = 33 // ms, for the pulse, the clock and the levels (~30 fps)
 	hwndTopmost      = ^uintptr(0)
 )
 
@@ -199,6 +200,9 @@ func (n *Notch) Show(v NotchView) {
 	n.dirty = true
 	target := n.layout(now)
 	if wasVisible {
+		if !n.vsyncOn {
+			n.springTick = now
+		}
 		n.fromW, n.toW, n.fromH, n.toH, n.resizeStart = oldW, target.W, oldH, target.H, now
 		n.wSp.target, n.hSp.target = float64(target.W), float64(target.H)
 	} else {
@@ -392,7 +396,7 @@ func (n *Notch) tick() {
 	switch n.phase {
 	case phShowing:
 		n.riseSp.target = 1
-		if !n.riseSp.step(dt, notchRiseOmega, notchRiseZeta, 0.002, 0.05) {
+		if !n.riseSp.step(dt, notchRiseOmega, notchRiseZeta, 0.001, 0.03) {
 			n.phase, slide, rise = phShown, 1, 1
 		} else {
 			rise = n.riseSp.pos
@@ -421,11 +425,13 @@ func (n *Notch) tick() {
 		return
 	}
 
+	smoothDt := max(0.0, min(dt, 0.1))
 	if n.view.Mode == NotchRecording && n.Levels != nil {
 		me, them := n.Levels()
+		decay := float32(math.Exp(-6.5 * smoothDt))
 		for i, v := range []float32{LevelMeter(me), LevelMeter(them)} {
-			// Rise at once, fall gently.
-			n.levels[i] = max(v, n.levels[i]*0.82)
+			// Rise at once, fall smoothly regardless of frame rate.
+			n.levels[i] = max(v, n.levels[i]*decay)
 		}
 	}
 	target := float32(n.view.Progress)
@@ -435,7 +441,8 @@ func (n *Notch) tick() {
 		if n.progress < 0 {
 			n.progress = 0
 		}
-		n.progress += (target - n.progress) * 0.25
+		alpha := float32(1 - math.Exp(-14.0*smoothDt))
+		n.progress += (target - n.progress) * alpha
 	}
 
 	// Collapse when left alone, expand when the pointer rests on it.
@@ -461,6 +468,7 @@ func (n *Notch) tick() {
 	}
 
 	lay := n.layout(now)
+	justStarted := (lay.W != n.toW || lay.H != n.toH) && n.wSp.vel == 0 && n.hSp.vel == 0
 	if lay.W != n.toW || lay.H != n.toH { // collapsed/opened, the clock widened
 		n.fromW, n.fromH = curW, curH
 		n.toW, n.toH, n.resizeStart = lay.W, lay.H, now
@@ -474,14 +482,18 @@ func (n *Notch) tick() {
 	if n.hSp.target < n.hSp.pos {
 		hOmega, hZeta = notchShrinkHOmega, notchShrinkHZeta
 	}
-	resizingW := n.wSp.step(dt, wOmega, wZeta, 0.25, 8)
-	resizingH := n.hSp.step(dt, hOmega, hZeta, 0.25, 8)
+	resizeDt := dt
+	if justStarted && resizeDt > 1.0/120.0 {
+		resizeDt = 1.0 / 120.0
+	}
+	resizingW := n.wSp.step(resizeDt, wOmega, wZeta, 0.15, 5)
+	resizingH := n.hSp.step(resizeDt, hOmega, hZeta, 0.15, 5)
 	resizing := resizingW || resizingH
 	width, height := n.currentSize(now)
 	content := float32(1)
 	if resizing && (n.fromW != n.toW || n.fromH != n.toH) && n.view.Mode != NotchStashDrop {
 		// The content fades in on an S-curve as the shape nears its size.
-		content = float32(Smoothstep(0.25, 0.8, float64(now.Sub(n.resizeStart))/float64(notchResize)))
+		content = float32(Smoothstep(0.18, 0.78, float64(now.Sub(n.resizeStart))/float64(notchResize)))
 	}
 	cd := n.view.CountdownAt(now)
 	counting := cd >= 0 && cd < 1

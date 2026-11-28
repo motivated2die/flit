@@ -345,27 +345,27 @@ func (l NotchLayout) HitButton(x, y float32) string {
 // liquid micro-overshoot with continuous velocity inheritance on interruptions);
 // leaving tucks away briskly with a cubic ease-in.
 const (
-	notchSlideIn  = 250 * time.Millisecond
-	notchSlideOut = 155 * time.Millisecond
-	notchResize   = 185 * time.Millisecond
+	notchSlideIn  = 185 * time.Millisecond
+	notchSlideOut = 115 * time.Millisecond
+	notchResize   = 135 * time.Millisecond
 	notchPulse    = 1400 * time.Millisecond // the live dot's breathing period
 
 	notchBounceIn     = 1.5 // EaseOutBack's s for dropping in (kept for callers/tests)
 	notchBounceResize = 1.0
 
 	// Spring tuning (omega in rad/s, zeta = damping ratio):
-	// zeta 0.75..0.78 gives a ~2.5% liquid micro-overshoot; collapsing uses a
-	// slightly tighter zeta so it tucks cleanly without pinching too small.
-	notchRiseOmega    = 23.0
-	notchRiseZeta     = 0.75
-	notchExpandWOmega = 23.0
-	notchExpandWZeta  = 0.78
-	notchExpandHOmega = 27.0
-	notchExpandHZeta  = 0.76
-	notchShrinkWOmega = 25.0
-	notchShrinkWZeta  = 0.88
-	notchShrinkHOmega = 27.0
-	notchShrinkHZeta  = 0.86
+	// zeta 0.72..0.74 gives a snappy ~3-4% liquid micro-overshoot; collapsing
+	// uses a slightly tighter zeta so it tucks cleanly without pinching too small.
+	notchRiseOmega    = 30.0
+	notchRiseZeta     = 0.72
+	notchExpandWOmega = 30.0
+	notchExpandWZeta  = 0.74
+	notchExpandHOmega = 35.0
+	notchExpandHZeta  = 0.73
+	notchShrinkWOmega = 32.5
+	notchShrinkWZeta  = 0.85
+	notchShrinkHOmega = 35.0
+	notchShrinkHZeta  = 0.83
 )
 
 // spring1D is an analytical 2nd-order spring (underdamped when zeta < 1,
@@ -383,8 +383,8 @@ func (s *spring1D) step(dt, omega, zeta, epsPos, epsVel float64) bool {
 	if dt <= 0 {
 		return math.Abs(s.pos-s.target) >= epsPos || math.Abs(s.vel) >= epsVel
 	}
-	if dt > 0.1 {
-		dt = 0.1
+	if dt > 0.05 {
+		dt = 0.05
 	}
 	x0 := s.pos - s.target
 	v0 := s.vel
