@@ -314,7 +314,7 @@ func (a *App) personCard(p speakerid.Person, meetings []personMeeting, expanded 
 			},
 		)
 	}
-	return ui.Card{Gap: 6, Items: cardItems}
+	return ui.Card{Gap: 6, Pad: 10, Items: cardItems}
 }
 
 func (a *App) peoplePage() ui.Node {

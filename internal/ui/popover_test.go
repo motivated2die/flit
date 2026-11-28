@@ -201,3 +201,57 @@ func TestRecordingRowSpeakerHoverDelayAndLinkAlign(t *testing.T) {
 		t.Fatalf("expected glyphless Link to omit icon padding (with=%.1f without=%.1f)", withGlyph.Width(cEarly), noGlyph.Width(cEarly))
 	}
 }
+
+func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
+	toggled := false
+	cardNode := Card{
+		Pad: 10,
+		Items: []Node{PersonHeader{
+			ID:       "person:card:1",
+			NameID:   "person:name:1",
+			NameText: "Alice",
+			Glyph:    GlyphUser,
+			Detail:   "3 meetings · 2 voiceprints",
+			OnToggle: func() { toggled = true },
+			Title: TextField{
+				ID:      "person:name:1",
+				Heading: true,
+				Value:   "Alice",
+			},
+		}},
+	}
+
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	c.StartEdit = func(string, string, int) {}
+	h := cardNode.Layout(c, 0, 0, 500)
+	if h != 50 {
+		t.Fatalf("compact person card height = %v, want 50 (10+30+10)", h)
+	}
+
+	nameIdle, ok := c.HitByID("person:name:1")
+	if !ok {
+		t.Fatal("missing idle name TextField hit")
+	}
+	// Right-aligned counts leave space on the right that clicks the toggle card.
+	rightHit, ok := c.HitAt(440, 25)
+	if !ok || rightHit.ID != "person:card:1" {
+		t.Fatalf("hit over right-aligned counts = %+v, want person:card:1", rightHit)
+	}
+	rightHit.OnClick()
+	if !toggled {
+		t.Fatal("clicking right-aligned detail did not toggle card")
+	}
+
+	// Editing hides the right-aligned counts so the name box gets full width up to the chevron.
+	cEdit := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	cEdit.StartEdit = func(string, string, int) {}
+	cEdit.Edit = &Editing{ID: "person:name:1", Text: []rune("Alice")}
+	cardNode.Layout(cEdit, 0, 0, 500)
+	nameEditing, ok := cEdit.HitByID("person:name:1")
+	if !ok {
+		t.Fatal("missing active name TextField hit")
+	}
+	if nameEditing.R.R <= nameIdle.R.R+20 {
+		t.Fatalf("expected editing name field right edge (%.1f) wider than idle (%.1f)", nameEditing.R.R, nameIdle.R.R)
+	}
+}
