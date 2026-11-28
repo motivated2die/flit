@@ -164,6 +164,7 @@ func (b CalendarBadge) layoutPopover(c *Ctx, iconLeft float32, hitRect RectF, ro
 	bridge := RectF{hitRect.L, hitRect.B, max(hitRect.R, popL+c.Px(36)), popT}
 	c.HoverArea(b.ID+":bridge", bridge)
 	c.HoverArea(b.ID+":pop", popRect)
+	c.AddScroll(ScrollArea{ID: b.ID + ":scroll", R: popRect, Max: 0})
 
 	actionID := b.ID + ":action"
 	c.Draw(func(cv Canvas) {
@@ -250,6 +251,69 @@ func DrawPopoverSurface(cv Canvas, r RectF, radius, scale float32) {
 	}
 	cv.RoundRect(r, radius, col(ColEdge))
 	cv.RoundRect(r.Inset(edge), max(0, radius-edge), col(ColCard))
+}
+
+// placePopover positions a popover above or below an anchor, clamps it inside
+// clip when bounded, and returns its outer rect plus the clipped list height.
+func placePopover(c *Ctx, anchorX, anchorTop, anchorBot, popW, displayH, snapRow, pad float32, clip RectF) (menuR RectF, listH float32) {
+	gap := c.Px(4)
+	margin := c.Px(10)
+	listH = displayH
+	menuY := anchorBot + gap
+	popH := listH + 2*pad
+
+	hasBounds := clip.R > clip.L && clip.R < 1e5 && clip.B > clip.T && clip.B < 1e5
+	if hasBounds {
+		popW = min(popW, max(c.Px(140), clip.W()-2*margin))
+		anchorX = max(clip.L+margin, min(anchorX, clip.R-margin-popW))
+
+		usableTop := clip.T + margin
+		usableBot := clip.B - margin
+		minBand := snapRow
+		if minBand <= 0 {
+			minBand = c.Px(28)
+		}
+		maxAvail := max(minBand+2*pad, usableBot-usableTop)
+		belowAvail := min(maxAvail, max(0, usableBot-max(usableTop, anchorBot+gap)))
+		aboveAvail := min(maxAvail, max(0, min(usableBot, anchorTop-gap)-usableTop))
+		fullH := displayH + 2*pad
+		above := fullH > belowAvail && (fullH <= aboveAvail || aboveAvail >= belowAvail)
+		avail := belowAvail
+		if above {
+			avail = aboveAvail
+		}
+		if snapRow > 0 {
+			maxRows := max(1, int((avail-2*pad)/snapRow))
+			listH = min(displayH, float32(maxRows)*snapRow)
+		} else {
+			maxListH := max(minBand, avail-2*pad)
+			listH = min(displayH, maxListH)
+		}
+		popH = listH + 2*pad
+		if above {
+			menuY = anchorTop - gap - popH
+		} else {
+			menuY = anchorBot + gap
+		}
+		maxY := max(usableTop, usableBot-popH)
+		menuY = max(usableTop, min(menuY, maxY))
+	}
+	return RectF{anchorX, menuY, anchorX + popW, menuY + popH}, listH
+}
+
+func drawPopoverScrollThumb(cv Canvas, c *Ctx, menuR RectF, pad, off, listH, contentH float32) {
+	if contentH <= listH {
+		return
+	}
+	trackT := menuR.T + pad
+	trackH := max(c.Px(8), listH)
+	thumbH := max(c.Px(12), trackH*(listH/contentH))
+	maxScroll := max(1, contentH-listH)
+	frac := max(0, min(1, off/maxScroll))
+	thumbY := trackT + (trackH-thumbH)*frac
+	tw := max(2, c.Px(3))
+	tr := RectF{menuR.R - c.Px(3) - tw, thumbY, menuR.R - c.Px(3), thumbY + thumbH}
+	cv.RoundRect(tr, tw/2, RGBA(ColText, 0.28))
 }
 
 // MenuOption is one entry, section header, or divider in a MenuButton popover.
@@ -362,6 +426,8 @@ func (m MenuButton) Layout(c *Ctx, x, y, w float32) float32 {
 		c.Overlay(func(oc *Ctx) {
 			m.layoutMenu(oc, r, clip)
 		})
+	} else {
+		delete(c.Scroll, m.ID+":scroll")
 	}
 	return bh
 }
@@ -393,27 +459,37 @@ func (m MenuButton) layoutMenu(c *Ctx, anchor, clip RectF) {
 		popW = max(popW, min(c.Px(340), rw))
 	}
 
-	popH := 2 * pad
+	contentH := float32(0)
 	for _, it := range m.Items {
 		switch {
 		case it.Divider:
-			popH += divH
+			contentH += divH
 		case it.Heading:
-			popH += headH
+			contentH += headH
 		default:
-			popH += rowH
+			contentH += rowH
 		}
 	}
 
-	popL := anchor.L
-	if clip.R > 0 && clip.R < 1e5 && popL+popW > clip.R-c.Px(16) {
-		popL = max(c.Px(16), clip.R-c.Px(16)-popW)
-	}
-	popT := anchor.B + c.Px(4)
-	menuR := RectF{popL, popT, popL + popW, popT + popH}
+	menuR, listH := placePopover(c, anchor.L, anchor.T, anchor.B, popW, contentH, 0, pad, clip)
 	rad := c.Px(10)
+	maxScroll := max(0, contentH-listH)
+	scrollID := m.ID + ":scroll"
+	off := max(0, min(maxScroll, c.Scroll[scrollID]))
+	if maxScroll == 0 {
+		off = 0
+		delete(c.Scroll, scrollID)
+	} else {
+		c.Scroll[scrollID] = off
+	}
+	rightInset := pad
+	if maxScroll > 0 {
+		rightInset += c.Px(5)
+	}
+	listR := RectF{menuR.L + pad, menuR.T + pad, menuR.R - rightInset, menuR.B - pad}
 
-	c.HoverArea(m.ID+":pop", menuR)
+	c.AddScroll(ScrollArea{ID: scrollID, R: menuR, Max: maxScroll, View: listR, Step: 56})
+	c.Click(m.ID+":pop", menuR, func() {})
 
 	type rowLayout struct {
 		id  string
@@ -427,29 +503,32 @@ func (m MenuButton) layoutMenu(c *Ctx, anchor, clip RectF) {
 		id  string
 	}
 	var steps []drawStep
-	cy := popT + pad
+	cy := listR.T - off
 	for idx, it := range m.Items {
 		switch {
 		case it.Divider:
-			steps = append(steps, drawStep{opt: it, r: RectF{popL + pad + c.Px(4), cy + divH/2, popL + popW - pad - c.Px(4), cy + divH/2 + max(1, c.Px(1))}})
+			steps = append(steps, drawStep{opt: it, r: RectF{listR.L + c.Px(4), cy + divH/2, listR.R - c.Px(4), cy + divH/2 + max(1, c.Px(1))}})
 			cy += divH
 		case it.Heading:
-			steps = append(steps, drawStep{opt: it, r: RectF{popL + pad + c.Px(8), cy + c.Px(2), popL + popW - pad - c.Px(8), cy + headH}})
+			steps = append(steps, drawStep{opt: it, r: RectF{listR.L + c.Px(8), cy + c.Px(2), listR.R - c.Px(8), cy + headH}})
 			cy += headH
 		default:
 			id := fmt.Sprintf("%s:item:%d", m.ID, idx)
 			if it.ID != "" {
 				id = m.ID + ":" + it.ID
 			}
-			rr := RectF{popL + pad, cy, popL + popW - pad, cy + rowH}
-			steps = append(steps, drawStep{opt: it, r: rr, id: id})
-			clickRows = append(clickRows, rowLayout{id: id, opt: it, r: rr})
+			rr := RectF{listR.L, cy, listR.R, cy + rowH}
+			if hitR := rr.Intersect(listR); hitR.H() > 0 {
+				steps = append(steps, drawStep{opt: it, r: rr, id: id})
+				clickRows = append(clickRows, rowLayout{id: id, opt: it, r: hitR})
+			}
 			cy += rowH
 		}
 	}
 
 	c.Draw(func(cv Canvas) {
 		DrawPopoverSurface(cv, menuR, rad, c.Scale)
+		cv.PushClip(listR)
 		inPad := c.Px(8)
 		for _, st := range steps {
 			switch {
@@ -480,6 +559,8 @@ func (m MenuButton) layoutMenu(c *Ctx, anchor, clip RectF) {
 				cv.Text(st.opt.Label, RectF{lx, st.r.T, rx, st.r.B}, fRow, col(ColText))
 			}
 		}
+		cv.PopClip()
+		drawPopoverScrollThumb(cv, c, menuR, pad, off, listH, contentH)
 	})
 
 	for _, cr := range clickRows {

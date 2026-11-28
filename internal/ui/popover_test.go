@@ -270,3 +270,76 @@ func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
 		t.Fatalf("ChoiceRow horizontal bounds = [%.1f..%.1f], want [8..492]", chHit.R.L, chHit.R.R)
 	}
 }
+
+func TestOverlayAboveBottomDock(t *testing.T) {
+	dockClicked := false
+	menuClicked := false
+
+	var longPage []Node
+	for range 12 {
+		longPage = append(longPage, Para{Text: "Line of scrollable content above dock."})
+	}
+	longPage = append(longPage, MenuButton{
+		ID:      "top:copy",
+		Label:   "Copy",
+		Open:    true,
+		OnClose: func() {},
+		Items: []MenuOption{
+			{ID: "md", Label: "Markdown", OnClick: func() { menuClicked = true }},
+			{ID: "txt", Label: "Plain text", OnClick: func() {}},
+			{ID: "a", Label: "Item A", OnClick: func() {}},
+			{ID: "b", Label: "Item B", OnClick: func() {}},
+		},
+	})
+
+	f := Frame{
+		PageID: "test:session",
+		Page:   VStack{Gap: 14, Items: longPage},
+		Dock: Button{
+			ID:      "dock:play",
+			Label:   "Play recording",
+			Primary: true,
+			OnClick: func() { dockClicked = true },
+		},
+	}
+
+	c, err := LayoutFrame(f, 800, 420, 1, "")
+	if err != nil {
+		t.Skip("no Direct2D:", err)
+	}
+
+	itemHit, ok := c.HitByID("top:copy:md")
+	if !ok {
+		t.Fatal("missing menu item hit")
+	}
+	popHit, ok := c.HitByID("top:copy:pop")
+	if !ok {
+		t.Fatal("missing menu popover hit")
+	}
+
+	// HitAt inside menu wins over anything beneath (including dock if overlapping).
+	topHit, ok := c.HitAt((itemHit.R.L+itemHit.R.R)/2, (itemHit.R.T+itemHit.R.B)/2)
+	if !ok || topHit.ID != "top:copy:md" {
+		t.Fatalf("HitAt over menu item = %+v, want top:copy:md", topHit)
+	}
+	topHit.OnClick()
+	if !menuClicked || dockClicked {
+		t.Fatalf("menuClicked=%v dockClicked=%v, want true/false", menuClicked, dockClicked)
+	}
+
+	// Popover renders above the bottom dock: HitAt over dock where menu overlaps picks menu.
+	if dockHit, ok := c.HitByID("dock:play"); ok && popHit.R.B > dockHit.R.T && popHit.R.L < dockHit.R.R && popHit.R.R > dockHit.R.L {
+		ix := max(popHit.R.L, dockHit.R.L) + 4
+		iy := max(popHit.R.T, dockHit.R.T) + 4
+		topOverlap, ok := c.HitAt(ix, iy)
+		if !ok || topOverlap.ID == "dock:play" {
+			t.Fatalf("dock hit won over overlapping popover at (%.1f, %.1f): %+v", ix, iy, topOverlap)
+		}
+	}
+
+	// ScrollAt over the popover picks top:copy:scroll instead of the page scrollbar.
+	sa, ok := c.ScrollAt((popHit.R.L+popHit.R.R)/2, (popHit.R.T+popHit.R.B)/2)
+	if !ok || sa.ID != "top:copy:scroll" {
+		t.Fatalf("ScrollAt inside popover = %+v (ok=%v), want top:copy:scroll", sa, ok)
+	}
+}

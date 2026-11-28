@@ -29,8 +29,10 @@ type Editor struct {
 	// Reveal asks the widget drawing the editor to bring the caret into
 	// view (set as keys are handled, cleared when it has).
 	Reveal bool
-	// SlashSel holds the highlighted index in the active `/` command menu.
-	SlashSel int
+	// SlashSel holds the highlighted index in the active `/` command menu,
+	// and SlashReveal asks the UI to keep that item scrolled into view.
+	SlashSel    int
+	SlashReveal bool
 
 	slashDismissed  Pos
 	slashHasDismiss bool
@@ -336,6 +338,7 @@ func (e *Editor) Type(s string) {
 		if strings.Contains(s, "/") {
 			e.slashHasDismiss = false
 			e.SlashSel = 0
+			e.SlashReveal = true
 		}
 		if s == " " {
 			e.blockShortcut()

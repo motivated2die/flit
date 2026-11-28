@@ -426,20 +426,20 @@ func (t TextField) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 		c.Click(t.ID+":edit", editRect, func() { c.StartEdit(t.ID, value, max_) })
 	}
+	var items []Suggestion
 	if edit != nil && t.Suggestions != nil {
-		items := t.Suggestions(string(edit.Text))
-		if len(items) > 0 {
-			const maxShow = 6
-			if len(items) > maxShow {
-				items = items[:maxShow]
-			}
-			if edit.Sel >= len(items) {
-				edit.Sel = len(items) - 1
-			}
-			t.layoutSuggestions(c, r, items, edit.Sel)
-		} else {
+		items = t.Suggestions(string(edit.Text))
+	}
+	if len(items) > 0 {
+		if edit.Sel >= len(items) {
+			edit.Sel = len(items) - 1
+		}
+		t.layoutSuggestions(c, r, c.ClipRect(), items, edit.Sel)
+	} else {
+		if edit != nil {
 			edit.Sel = -1
 		}
+		delete(c.Scroll, t.ID+":sug:scroll")
 	}
 	return h
 }
@@ -469,26 +469,49 @@ func caretAtX(runes []rune, f Font, tx, px float32, m Metrics) int {
 	return lo
 }
 
-func (t TextField) layoutSuggestions(c *Ctx, anchor RectF, items []Suggestion, sel int) {
+func (t TextField) layoutSuggestions(c *Ctx, anchor, clip RectF, items []Suggestion, sel int) {
 	pad := c.Px(4)
 	rowH := c.Px(28)
 	menuW := max(anchor.W(), c.Px(220))
-	menuTop := anchor.B + c.Px(4)
-	menuH := float32(len(items))*rowH + 2*pad
-	menu := RectF{anchor.L, menuTop, anchor.L + menuW, menuTop + menuH}
+	contentH := float32(len(items)) * rowH
+	displayH := min(contentH, 6*rowH)
 	fieldID := t.ID
 	onCommit := t.OnCommit
 	c.Overlay(func(oc *Ctx) {
+		menu, listH := placePopover(oc, anchor.L, anchor.T, anchor.B, menuW, displayH, rowH, pad, clip)
 		radius := oc.Px(10)
+		maxScroll := max(0, contentH-listH)
+		scrollID := fieldID + ":sug:scroll"
+		off := max(0, min(maxScroll, oc.Scroll[scrollID]))
+		if maxScroll == 0 {
+			off = 0
+			delete(oc.Scroll, scrollID)
+		} else {
+			oc.Scroll[scrollID] = off
+		}
+		rightInset := pad
+		if maxScroll > 0 {
+			rightInset += oc.Px(5)
+		}
+		listR := RectF{menu.L + pad, menu.T + pad, menu.R - rightInset, menu.B - pad}
+
+		oc.AddScroll(ScrollArea{ID: scrollID, R: menu, Max: maxScroll, View: listR, Step: 56})
+		oc.Click(fieldID+":sug:pop", menu, func() {})
 		oc.Draw(func(cv Canvas) {
 			DrawPopoverSurface(cv, menu, radius, oc.Scale)
+			drawPopoverScrollThumb(cv, oc, menu, pad, off, listH, contentH)
 		})
 		fLabel := oc.F(fontBody)
 		fDetail := oc.F(fontSmall)
 		innerPad := oc.Px(10)
 		for idx, item := range items {
 			item := item
-			ir := RectF{menu.L + pad, menu.T + pad + float32(idx)*rowH, menu.R - pad, menu.T + pad + float32(idx+1)*rowH}
+			top := listR.T + float32(idx)*rowH - off
+			ir := RectF{listR.L, top, listR.R, top + rowH}
+			hitR := ir.Intersect(listR)
+			if hitR.H() <= 0 {
+				continue
+			}
 			sid := fmt.Sprintf("%s:sug:%d", fieldID, idx)
 			hi := oc.Hover == sid || idx == sel
 			detailW := float32(0)
@@ -496,6 +519,7 @@ func (t TextField) layoutSuggestions(c *Ctx, anchor RectF, items []Suggestion, s
 				detailW = oc.M.TextWidth(item.Detail, fDetail) + oc.Px(8)
 			}
 			oc.Draw(func(cv Canvas) {
+				cv.PushClip(listR)
 				if hi {
 					cv.RoundRect(ir, oc.Px(6), col(ColControlHi))
 				}
@@ -503,8 +527,9 @@ func (t TextField) layoutSuggestions(c *Ctx, anchor RectF, items []Suggestion, s
 					cv.Text(item.Detail, RectF{ir.R - innerPad - detailW, ir.T, ir.R - innerPad, ir.B}, fDetail, col(ColMuted))
 				}
 				cv.Text(item.Label, RectF{ir.L + innerPad, ir.T, ir.R - innerPad - detailW, ir.B}, fLabel, col(ColText))
+				cv.PopClip()
 			})
-			oc.Click(sid, ir, func() {
+			oc.Click(sid, hitR, func() {
 				if oc.ClearEdit != nil {
 					oc.ClearEdit()
 				}

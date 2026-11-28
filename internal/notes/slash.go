@@ -132,6 +132,7 @@ func (e *Editor) MoveSlash(delta int) {
 	}
 	n := len(matches)
 	e.SlashSel = ((e.SlashSel+delta)%n + n) % n
+	e.SlashReveal = true
 }
 
 // DismissSlash hides the active slash popover without erasing the typed text.

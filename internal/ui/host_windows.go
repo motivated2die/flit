@@ -674,11 +674,18 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		procScreenToClient.Call(h.hwnd, uintptr(unsafe.Pointer(&pt)))
 		if h.last != nil && delta != 0 {
 			if a, ok := h.last.ScrollAt(float32(pt.X), float32(pt.Y)); ok {
+				if a.Max <= 0 {
+					return 0, true
+				}
+				step := float32(scrollStep)
+				if a.Step > 0 {
+					step = a.Step
+				}
 				if abs32(delta) < 120 {
 					// Precision touchpad or hi-res free-spin wheel: OS already
 					// delivers high-frequency smooth deltas, so apply directly
 					// without adding easing lag.
-					to := max(0, min(a.Max, h.scroll[a.ID]-delta/120*scrollStep*h.scale))
+					to := max(0, min(a.Max, h.scroll[a.ID]-delta/120*step*h.scale))
 					delete(h.scrollTo, a.ID)
 					delete(h.scrollVel, a.ID)
 					if len(h.scrollTo) == 0 {
@@ -695,7 +702,7 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 					if !moving {
 						from = h.scroll[a.ID]
 					}
-					h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*scrollStep*h.scale)))
+					h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*step*h.scale)))
 				}
 			}
 		}

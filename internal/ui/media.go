@@ -262,17 +262,18 @@ func (l RecordingRow) Layout(c *Ctx, x, y, w float32) float32 {
 		if elapsed < spkHoverDelay {
 			c.RepaintAfter(spkHoverDelay - elapsed)
 		} else {
+			id := l.ID
 			names := l.SpeakerNames
 			clip := c.ClipRect()
 			c.Overlay(func(oc *Ctx) {
-				layoutSpeakersPopover(oc, spkR, clip, names)
+				layoutSpeakersPopover(oc, id, spkR, clip, names)
 			})
 		}
 	}
 	return h
 }
 
-func layoutSpeakersPopover(c *Ctx, anchor, clip RectF, names []string) {
+func layoutSpeakersPopover(c *Ctx, rowID string, anchor, clip RectF, names []string) {
 	padX := c.Px(12)
 	padY := c.Px(10)
 	headH := c.Px(18)
@@ -293,6 +294,9 @@ func layoutSpeakersPopover(c *Ctx, anchor, clip RectF, names []string) {
 	popT := anchor.B + c.Px(4)
 	popR := RectF{popL, popT, popL + popW, popT + popH}
 	rad := c.Px(10)
+	if rowID != "" {
+		c.AddScroll(ScrollArea{ID: rowID + ":speakers:scroll", R: popR, Max: 0})
+	}
 
 	c.Draw(func(cv Canvas) {
 		DrawPopoverSurface(cv, popR, rad, c.Scale)

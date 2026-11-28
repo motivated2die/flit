@@ -114,6 +114,9 @@ type ScrollArea struct {
 	// View is the part where content is seen (under a caption bar, above
 	// a docked bar): selecting text near its edges scrolls. Zero: R.
 	View RectF
+	// Step overrides the default scrollStep (in logical px per wheel notch)
+	// when > 0.
+	Step float32
 }
 
 // Anchor is a subheading's label and window-coordinate Y recorded during a

@@ -385,15 +385,18 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 	// Draw slash popover if caret is on an active /query.
 	var slashMatches []notes.SlashCommand
 	if focused && !ed.HasSel() {
-		if slashMatches = ed.SlashMatches(); len(slashMatches) > 0 {
-			bi := min(ed.Caret.B, len(geoms)-1)
-			cx, ct, ch := geoms[bi].caret(ed.Caret.O)
-			caretTop, caretBot := ct, ct+ch
-			clip := c.ClipRect()
-			c.Overlay(func(oc *Ctx) {
-				n.slashPopover(oc, cx, caretTop, caretBot, clip, slashMatches, changed)
-			})
-		}
+		slashMatches = ed.SlashMatches()
+	}
+	if len(slashMatches) > 0 {
+		bi := min(ed.Caret.B, len(geoms)-1)
+		cx, ct, ch := geoms[bi].caret(ed.Caret.O)
+		caretTop, caretBot := ct, ct+ch
+		clip := c.ClipRect()
+		c.Overlay(func(oc *Ctx) {
+			n.slashPopover(oc, cx, caretTop, caretBot, clip, slashMatches, changed)
+		})
+	} else {
+		delete(c.Scroll, n.ID+":slash:scroll")
 	}
 	// vertical moves the caret d lines up or down, aiming at the goal x.
 	// Keys can arrive faster than WM_PAINT rebuilds geoms (e.g. Enter then
@@ -637,77 +640,70 @@ func (n NotesEditor) slashPopover(c *Ctx, anchorX, caretTop, caretBot float32, c
 	ed := n.Ed
 	pad := c.Px(5)
 	rowH := c.Px(26)
-	gap := c.Px(4)
-	margin := c.Px(10)
 	popW := c.Px(228)
 
 	sel := max(0, min(len(matches)-1, ed.SlashSel))
-	start, visCount := 0, len(matches)
-	fullH := float32(len(matches))*rowH + 2*pad
-	menuY := caretBot + gap
-	popH := fullH
+	contentH := float32(len(matches)) * rowH
+	menuR, listH := placePopover(c, anchorX, caretTop, caretBot, popW, contentH, rowH, pad, clip)
+	rad := c.Px(10)
+	maxScroll := max(0, contentH-listH)
 
-	hasBounds := clip.R > clip.L && clip.R < 1e5 && clip.B > clip.T && clip.B < 1e5
-	if hasBounds {
-		popW = min(popW, max(c.Px(140), clip.W()-2*margin))
-		anchorX = max(clip.L+margin, min(anchorX, clip.R-margin-popW))
-
-		usableTop := clip.T + margin
-		usableBot := clip.B - margin
-		maxAvail := max(rowH+2*pad, usableBot-usableTop)
-		belowAvail := min(maxAvail, max(0, usableBot-max(usableTop, caretBot+gap)))
-		aboveAvail := min(maxAvail, max(0, min(usableBot, caretTop-gap)-usableTop))
-		above := fullH > belowAvail && (fullH <= aboveAvail || aboveAvail >= belowAvail)
-		avail := belowAvail
-		if above {
-			avail = aboveAvail
+	scrollID := n.ID + ":slash:scroll"
+	off := max(0, min(maxScroll, c.Scroll[scrollID]))
+	if ed.SlashReveal {
+		itemTop := float32(sel) * rowH
+		itemBot := itemTop + rowH
+		if itemTop < off {
+			off = itemTop
+		} else if itemBot > off+listH {
+			off = itemBot - listH
 		}
-		maxRows := max(1, int((avail-2*pad)/rowH))
-		if visCount > maxRows {
-			visCount = maxRows
-			start = max(0, min(len(matches)-visCount, max(0, sel-visCount+1)))
+		off = max(0, min(maxScroll, off))
+		c.Scroll[scrollID] = off
+		if c.SetScroll != nil {
+			c.SetScroll(scrollID, off)
 		}
-		popH = float32(visCount)*rowH + 2*pad
-		if above {
-			menuY = caretTop - gap - popH
-		} else {
-			menuY = caretBot + gap
-		}
-		maxY := max(clip.T+margin, clip.B-margin-popH)
-		menuY = max(clip.T+margin, min(menuY, maxY))
+		ed.SlashReveal = false
+	} else if maxScroll == 0 {
+		off = 0
+		delete(c.Scroll, scrollID)
+	} else {
+		c.Scroll[scrollID] = off
 	}
 
-	menuR := RectF{anchorX, menuY, anchorX + popW, menuY + popH}
-	rad := c.Px(10)
+	rightInset := pad
+	if maxScroll > 0 {
+		rightInset += c.Px(5)
+	}
+	listR := RectF{menuR.L + pad, menuR.T + pad, menuR.R - rightInset, menuR.B - pad}
 
-	// Absorb clicks on popover padding so neither the editor caret nor any
-	// floating toolbar drag area beneath receives them; item hits sit on top.
+	// Register ScrollArea and padding click absorption under item clicks so wheel
+	// events scroll the popover rather than the editor or floating window beneath.
+	c.AddScroll(ScrollArea{ID: scrollID, R: menuR, Max: maxScroll, View: listR, Step: 52})
 	c.Click(n.ID+":slash:pop", menuR, func() {})
 	fRow := c.F(fontBody)
 	fHint := c.F(fontSmall)
 	inPad := c.Px(8)
-	hasScroll := visCount < len(matches)
 
 	type step struct {
-		id  string
-		cmd notes.SlashCommand
-		r   RectF
-		idx int
+		id   string
+		cmd  notes.SlashCommand
+		r    RectF
+		hitR RectF
+		idx  int
 	}
 	var steps []step
-	cy := menuY + pad
-	rightInset := pad
-	if hasScroll {
-		rightInset += c.Px(5)
-	}
-	for j, cmd := range matches[start : start+visCount] {
-		rr := RectF{anchorX + pad, cy, anchorX + popW - rightInset, cy + rowH}
-		steps = append(steps, step{id: n.ID + ":slash:" + cmd.ID, cmd: cmd, r: rr, idx: start + j})
-		cy += rowH
+	for idx, cmd := range matches {
+		top := listR.T + float32(idx)*rowH - off
+		rr := RectF{listR.L, top, listR.R, top + rowH}
+		if hitR := rr.Intersect(listR); hitR.H() > 0 {
+			steps = append(steps, step{id: n.ID + ":slash:" + cmd.ID, cmd: cmd, r: rr, hitR: hitR, idx: idx})
+		}
 	}
 
 	c.Draw(func(cv Canvas) {
 		DrawPopoverSurface(cv, menuR, rad, c.Scale)
+		cv.PushClip(listR)
 		for _, st := range steps {
 			hi := c.Hover == st.id || st.idx == sel
 			if hi {
@@ -730,21 +726,13 @@ func (n NotesEditor) slashPopover(c *Ctx, anchorX, caretTop, caretBot float32, c
 			}
 			cv.Text(st.cmd.Name, RectF{lx, st.r.T, rx, st.r.B}, fRow, col(ColText))
 		}
-		if hasScroll {
-			trackT := menuR.T + pad
-			trackH := max(c.Px(8), menuR.H()-2*pad)
-			thumbH := max(c.Px(12), trackH*float32(visCount)/float32(len(matches)))
-			frac := float32(start) / float32(len(matches)-visCount)
-			thumbY := trackT + (trackH-thumbH)*frac
-			tw := max(2, c.Px(3))
-			tr := RectF{menuR.R - c.Px(3) - tw, thumbY, menuR.R - c.Px(3), thumbY + thumbH}
-			cv.RoundRect(tr, tw/2, RGBA(ColText, 0.28))
-		}
+		cv.PopClip()
+		drawPopoverScrollThumb(cv, c, menuR, pad, off, listH, contentH)
 	})
 
 	for _, st := range steps {
 		st := st
-		c.Click(st.id, st.r, func() {
+		c.Click(st.id, st.hitR, func() {
 			rev := ed.Rev
 			ed.ApplySlash(st.cmd.ID)
 			ed.Reveal = true

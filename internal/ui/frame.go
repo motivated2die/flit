@@ -541,7 +541,6 @@ func (f Frame) page(c *Ctx, side, w, h float32) {
 	}
 	c.PushClip(view)
 	ph := f.Page.Layout(c, colX, pad-off, pw)
-	c.FlushOverlays()
 	c.PopClip()
 	if f.Dock != nil {
 		f.drawDock(c, dk)
@@ -592,6 +591,11 @@ func (f Frame) page(c *Ctx, side, w, h float32) {
 			Anchors:    c.Anchors(),
 		})
 	}
+	// Popovers flush after the dock, scrollbar, and page ScrollArea so they sit
+	// above the bottom player dock and capture hits and wheel events first.
+	c.PushClip(view)
+	c.FlushOverlays()
+	c.PopClip()
 }
 
 // The floating dock (logical pixels): a pill in the card colour a little
