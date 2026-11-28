@@ -54,6 +54,12 @@ func main() {
 		err = benchCmd(ctx, root, args)
 	case "callnames-sim":
 		err = callnamesSim(args)
+	case "speaker-models":
+		err = fetchSpeakerModels(ctx, root)
+	case "speaker-data":
+		err = fetchSpeakerData(ctx, root)
+	case "speaker-bench":
+		err = runSpeakerBench(ctx, root, args)
 	default:
 		usage()
 	}
@@ -63,7 +69,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: flitdev engine | models [ids…] | testdata | icon | release-server -exe <flit.exe> -version <x.y.z> | callnames-sim -meeting <dir> -segments <file>")
+	fmt.Fprintln(os.Stderr, "usage: flitdev engine | models [ids…] | testdata | speaker-models | speaker-data | speaker-bench | icon | release-server -exe <flit.exe> -version <x.y.z> | callnames-sim -meeting <dir> -segments <file>")
 	os.Exit(2)
 }
 
