@@ -30,19 +30,20 @@ const (
 
 // Files in a session folder.
 const (
-	MetaFile        = "meta.json"
-	MeFile          = "me.wav"
-	ThemFile        = "them.wav"
-	MeM4A           = "me.m4a"
-	ThemM4A         = "them.m4a"
-	TranscriptJSON  = "transcript.json"
-	TranscriptText  = "transcript.txt"
-	TranscriptMD    = "transcript.md"
-	SpeakersFile    = "speakers.json" // the names the user gave the speakers
-	NotesFile       = "notes.md"      // the user's notes (Markdown)
-	NotesTimesFile  = "notes.json"    // when each line of the notes was typed
-	SummaryFile     = "summary.md"    // the summary written on request
-	SummaryInfoFile = "summary.json"  // how it was written
+	MetaFile           = "meta.json"
+	MeFile             = "me.wav"
+	ThemFile           = "them.wav"
+	MeM4A              = "me.m4a"
+	ThemM4A            = "them.m4a"
+	TranscriptJSON     = "transcript.json"
+	TranscriptText     = "transcript.txt"
+	TranscriptMD       = "transcript.md"
+	SpeakersFile       = "speakers.json"        // the names the user gave the speakers
+	SpeakerVectorsFile = "speaker_vectors.json" // extracted speaker embedding vectors (no audio)
+	NotesFile          = "notes.md"             // the user's notes (Markdown)
+	NotesTimesFile     = "notes.json"           // when each line of the notes was typed
+	SummaryFile        = "summary.md"           // the summary written on request
+	SummaryInfoFile    = "summary.json"         // how it was written
 )
 
 // MaxRetries is how often a failed transcription is retried on start.

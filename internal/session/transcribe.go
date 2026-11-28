@@ -158,8 +158,9 @@ func (s *Session) assignSpeakers(ctx context.Context, d pipeline.Diarizer, pcm [
 	segs = transcript.AssignSpeakers(segs, pipeline.Turns(turns))
 	s.Meta.Speakers = countDistinctSpeakers(segs)
 	// Numbers from an earlier run may now be other people.
+	s.clearTrackVectors(transcript.Them)
 	names := s.Names()
-	if names.Speakers != nil {
+	if clearTrackMeta(&names, transcript.Them) || names.Speakers != nil {
 		names.Speakers = nil
 		if err := s.saveNames(names); err != nil {
 			return segs, err
@@ -177,14 +178,55 @@ func (s *Session) assignMicSpeakers(ctx context.Context, d pipeline.Diarizer, pc
 	}
 	segs = transcript.AssignMicSpeakers(segs, pipeline.Turns(turns), transcript.MicDiarizeMinShare)
 	s.Meta.MeSpeakers = countDistinctSpeakers(segs)
+	s.clearTrackVectors(transcript.Me)
 	names := s.Names()
-	if names.MeSpeakers != nil {
+	if clearTrackMeta(&names, transcript.Me) || names.MeSpeakers != nil {
 		names.MeSpeakers = nil
 		if err := s.saveNames(names); err != nil {
 			return segs, err
 		}
 	}
 	return segs, nil
+}
+
+func clearTrackMeta(names *transcript.Names, tr transcript.Track) bool {
+	if len(names.Meta) == 0 {
+		return false
+	}
+	changed := false
+	prefix := string(tr) + ":"
+	for k := range names.Meta {
+		if k == string(tr) || strings.HasPrefix(k, prefix) {
+			delete(names.Meta, k)
+			changed = true
+		}
+	}
+	if len(names.Meta) == 0 {
+		names.Meta = nil
+	}
+	return changed
+}
+
+func (s *Session) clearTrackVectors(tr transcript.Track) {
+	vf, err := s.LoadSpeakerVectors()
+	if err != nil || len(vf.Vectors) == 0 {
+		return
+	}
+	kept := vf.Vectors[:0]
+	for _, v := range vf.Vectors {
+		if v.Track != tr {
+			kept = append(kept, v)
+		}
+	}
+	if len(kept) == len(vf.Vectors) {
+		return
+	}
+	if len(kept) == 0 {
+		_ = os.Remove(s.Path(SpeakerVectorsFile))
+		return
+	}
+	vf.Vectors = kept
+	_ = s.SaveSpeakerVectors(vf)
 }
 
 func countDistinctSpeakers(segs []transcript.Segment) int {
@@ -367,11 +409,29 @@ func (s *Session) saveNames(n transcript.Names) error {
 			}
 		}
 	}
+	for k, m := range n.Meta {
+		if m.PersonID == "" && !m.Confirmed && !m.AutoTagged && !m.Contaminated && len(m.Candidates) == 0 {
+			delete(n.Meta, k)
+		}
+	}
+	if len(n.Meta) == 0 {
+		n.Meta = nil
+	}
 	b, err := json.MarshalIndent(n, "", "  ")
 	if err != nil {
 		return err
 	}
 	return writeAtomic(s.Path(SpeakersFile), b)
+}
+
+// Reformat rewrites transcript.txt and transcript.md using names without
+// altering speakers.json. Used when renaming a known person across meetings.
+func (s *Session) Reformat(names transcript.Names) error {
+	segs, err := s.Segments()
+	if err != nil {
+		return err
+	}
+	return s.writeFormattedWith(segs, "", names)
 }
 
 func (s *Session) writeTranscript(segs []transcript.Segment, title string) error {
@@ -388,8 +448,12 @@ func (s *Session) writeTranscript(segs []transcript.Segment, title string) error
 // writeFormatted writes transcript.txt and .md with the speakers' names and
 // active trim range applied.
 func (s *Session) writeFormatted(segs []transcript.Segment, title string) error {
+	return s.writeFormattedWith(segs, title, s.Names())
+}
+
+func (s *Session) writeFormattedWith(segs []transcript.Segment, title string, names transcript.Names) error {
 	trimmed := transcript.Trim(segs, s.Meta.TrimStart, s.Meta.TrimEnd)
-	h, names := s.Header(title), s.Names()
+	h := s.Header(title)
 	if err := writeAtomic(s.Path(TranscriptText), []byte(transcript.Format(h, trimmed, names, transcript.Plain))); err != nil {
 		return err
 	}
