@@ -75,17 +75,19 @@ func (r CaptionRow) Layout(c *Ctx, x, y, w float32) float32 {
 // row. Every line ends at the same right edge, so the row reads as one
 // column. NoIcon leaves the icon out (the tray panel).
 type RecordingRow struct {
-	ID       string
-	Glyph    string // icon name (defaults to GlyphArticle)
-	Live     bool
-	Spinning bool // animated loading spinner instead of a static icon
-	Title    string
-	Facts    string
-	Snippet  string
-	Trailing string
-	NoIcon   bool
-	Actions  []Node // Sized, the last one rightmost; instead of the chevron
-	OnClick  func()
+	ID            string
+	Glyph         string // icon name (defaults to GlyphArticle)
+	Live          bool
+	Spinning      bool // animated loading spinner instead of a static icon
+	Title         string
+	Facts         string
+	SpeakersLabel string   // optional "4 speakers" segment appended on facts line
+	SpeakerNames  []string // named speakers shown in hover popover after 700ms
+	Snippet       string
+	Trailing      string
+	NoIcon        bool
+	Actions       []Node // Sized, the last one rightmost; instead of the chevron
+	OnClick       func()
 }
 
 // Row geometry (logical pixels). Recording and meeting rows share an icon
@@ -182,6 +184,29 @@ func (l RecordingRow) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	pulse := float32(Pulse(time.Duration(c.Now.UnixNano()), notchPulse))
 	spinAngle := float32(2 * math.Pi * float64(c.Now.UnixNano()%int64(time.Second)) / float64(time.Second))
+	ly := titleLine.B
+	factsFont := c.F(fontSmall)
+	factsText := l.Facts
+	var spkR RectF
+	spkHover := false
+	if l.SpeakersLabel != "" {
+		if factsText != "" {
+			factsText += " · "
+		}
+		fw := c.M.TextWidth(factsText, factsFont)
+		sw := c.M.TextWidth(l.SpeakersLabel, factsFont)
+		sl := min(right, tx+fw)
+		sr := min(right, sl+sw)
+		if sr > sl {
+			spkR = RectF{sl, ly, sr, ly + c.Px(rowSmallH)}
+		}
+		if len(l.SpeakerNames) > 0 && spkR.W() > 0 {
+			spkID := l.ID + ":speakers"
+			c.Click(spkID, spkR, l.OnClick)
+			spkHover = c.Hover == spkID
+		}
+	}
+
 	c.ops[slot] = func(cv Canvas) {
 		if hover {
 			cv.RoundRect(r, c.Px(8), col(ColCardHover))
@@ -214,14 +239,73 @@ func (l RecordingRow) Layout(c *Ctx, x, y, w float32) float32 {
 			}
 			DrawIcon(cv, GlyphChevron, chev, c.Px(14), gc)
 		}
-		ly := titleLine.B
-		cv.Text(l.Facts, RectF{tx, ly, right, ly + c.Px(rowSmallH)}, c.F(fontSmall), col(ColMuted))
+		cv.Text(factsText, RectF{tx, ly, right, ly + c.Px(rowSmallH)}, factsFont, col(ColMuted))
+		if l.SpeakersLabel != "" && spkR.W() > 0 {
+			sc := col(ColMuted)
+			if spkHover {
+				sc = col(ColText)
+			}
+			cv.Text(l.SpeakersLabel, spkR, factsFont, sc)
+		}
 		if l.Snippet != "" {
-			ly += c.Px(rowSmallH + 2)
-			cv.Text(l.Snippet, RectF{tx, ly, right, ly + c.Px(rowSmallH)}, c.F(fontSmall), col(ColFaint))
+			snY := ly + c.Px(rowSmallH+2)
+			cv.Text(l.Snippet, RectF{tx, snY, right, snY + c.Px(rowSmallH)}, factsFont, col(ColFaint))
+		}
+	}
+
+	if spkHover && len(l.SpeakerNames) > 0 {
+		const spkHoverDelay = 700 * time.Millisecond
+		elapsed := time.Duration(0)
+		if !c.HoverSince.IsZero() {
+			elapsed = c.Now.Sub(c.HoverSince)
+		}
+		if elapsed < spkHoverDelay {
+			c.RepaintAfter(spkHoverDelay - elapsed)
+		} else {
+			names := l.SpeakerNames
+			clip := c.ClipRect()
+			c.Overlay(func(oc *Ctx) {
+				layoutSpeakersPopover(oc, spkR, clip, names)
+			})
 		}
 	}
 	return h
+}
+
+func layoutSpeakersPopover(c *Ctx, anchor, clip RectF, names []string) {
+	padX := c.Px(12)
+	padY := c.Px(10)
+	headH := c.Px(18)
+	rowH := c.Px(22)
+	fCap := c.F(fontCaption)
+	fName := c.F(fontSmall)
+
+	popW := c.Px(170)
+	for _, nm := range names {
+		nw := c.M.TextWidth(nm, fName) + c.Px(26) + 2*padX
+		popW = max(popW, min(c.Px(280), nw))
+	}
+	popH := 2*padY + headH + float32(len(names))*rowH
+	popL := anchor.L
+	if clip.R > 0 && clip.R < 1e5 && popL+popW > clip.R-c.Px(16) {
+		popL = max(c.Px(16), clip.R-c.Px(16)-popW)
+	}
+	popT := anchor.B + c.Px(4)
+	popR := RectF{popL, popT, popL + popW, popT + popH}
+	rad := c.Px(10)
+
+	c.Draw(func(cv Canvas) {
+		DrawPopoverSurface(cv, popR, rad, c.Scale)
+		cy := popT + padY
+		cv.Text("SPEAKERS", RectF{popL + padX, cy, popL + popW - padX, cy + headH}, fCap, col(ColFaint))
+		cy += headH
+		for _, nm := range names {
+			ico := RectF{popL + padX, cy, popL + padX + c.Px(14), cy + rowH}
+			DrawIcon(cv, GlyphUser, ico, c.Px(13), col(ColMuted))
+			cv.Text(nm, RectF{ico.R + c.Px(6), cy, popL + popW - padX, cy + rowH}, fName, col(ColText))
+			cy += rowH
+		}
+	})
 }
 
 // BrandLink is flit's mark and name with a line under it, clickable as a

@@ -882,7 +882,11 @@ type Link struct {
 }
 
 func (l Link) Width(c *Ctx) float32 {
-	return c.M.TextWidth(l.Label, c.F(fontBody)) + c.Px(26)
+	w := c.M.TextWidth(l.Label, c.F(fontBody)) + c.Px(4)
+	if l.Glyph != "" {
+		w += c.Px(22)
+	}
+	return w
 }
 
 func (l Link) Layout(c *Ctx, x, y, w float32) float32 {
@@ -895,9 +899,15 @@ func (l Link) Layout(c *Ctx, x, y, w float32) float32 {
 	if c.Hover == l.ID {
 		color = col(ColText)
 	}
+	textL := r.L
+	if l.Glyph != "" {
+		textL = r.L + c.Px(22)
+	}
 	c.Draw(func(cv Canvas) {
-		DrawIcon(cv, l.Glyph, RectF{r.L, r.T, r.L + c.Px(16), r.B}, c.Px(15), color)
-		cv.Text(l.Label, RectF{r.L + c.Px(22), r.T, r.R, r.B}, c.F(fontBody), color)
+		if l.Glyph != "" {
+			DrawIcon(cv, l.Glyph, RectF{r.L, r.T, r.L + c.Px(16), r.B}, c.Px(15), color)
+		}
+		cv.Text(l.Label, RectF{textL, r.T, r.R, r.B}, c.F(fontBody), color)
 	})
 	if l.OnClick != nil {
 		c.Click(l.ID, r, l.OnClick)
@@ -1004,12 +1014,14 @@ func (r ChoiceRow) Layout(c *Ctx, x, y, w float32) float32 {
 	return h
 }
 
-// PersonHeader is the compact header row of a collapsible person card: a left
-// glyph, an inline-editable Title node over a muted Detail line, and a chevron
-// shown on hover or while expanded. Clicking outside Title triggers OnToggle.
+// PersonHeader is the compact single-line header row of a collapsible person
+// card: a left glyph, an inline-editable Title node with muted Detail directly
+// to its right (hidden while editing so the name box gets the full width), and
+// a chevron shown on hover or while expanded.
 type PersonHeader struct {
 	ID       string
 	NameID   string
+	NameText string
 	Glyph    string
 	Title    Node
 	Detail   string
@@ -1018,18 +1030,21 @@ type PersonHeader struct {
 }
 
 func (p PersonHeader) Layout(c *Ctx, x, y, w float32) float32 {
-	h := c.Px(46)
-	row := RectF{x - c.Px(8), y - c.Px(4), x + w + c.Px(8), y + h + c.Px(4)}
+	h := c.Px(34)
+	row := RectF{x - c.Px(8), y - c.Px(2), x + w + c.Px(8), y + h + c.Px(2)}
 	if !c.Visible(row) {
 		return h
 	}
+	editing := c.Edit != nil && p.NameID != "" && c.Edit.ID == p.NameID
 	hover := c.Hover == p.ID || c.Hover == p.NameID || strings.HasPrefix(c.Hover, p.ID+":")
 	iconR := RectF{x, y, x + c.Px(20), y + h}
 	tx := x + c.Px(30)
 	chevW := c.Px(24)
 	chevR := RectF{x + w - chevW, y, x + w, y + h}
 	cw := max(0, chevR.L-c.Px(8)-tx)
-	detailR := RectF{tx, y + c.Px(27), chevR.L - c.Px(8), y + h}
+	nameW := c.M.TextWidth(p.NameText, c.F(fontLarge))
+	detailL := tx + max(c.Px(64), nameW+c.Px(28))
+	detailR := RectF{detailL, y, chevR.L - c.Px(8), y + h}
 	c.Draw(func(cv Canvas) {
 		if hover && !p.Expanded {
 			cv.RoundRect(row, c.Px(8), RGBA(ColCardHover, 0.55))
@@ -1041,7 +1056,7 @@ func (p PersonHeader) Layout(c *Ctx, x, y, w float32) float32 {
 			}
 			DrawIcon(cv, p.Glyph, iconR, c.Px(18), gc)
 		}
-		if p.Detail != "" {
+		if !editing && p.Detail != "" && detailR.W() > c.Px(40) {
 			cv.Text(p.Detail, detailR, c.F(fontSmall), col(ColMuted))
 		}
 		if hover || p.Expanded {
@@ -1058,7 +1073,7 @@ func (p PersonHeader) Layout(c *Ctx, x, y, w float32) float32 {
 	})
 	hits := len(c.hits)
 	if p.Title != nil {
-		p.Title.Layout(c, tx, y, cw)
+		p.Title.Layout(c, tx, y+(h-c.Px(28))/2, cw)
 	}
 	if p.OnToggle != nil {
 		hr := row

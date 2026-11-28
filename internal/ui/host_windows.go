@@ -29,6 +29,7 @@ type host struct {
 	buttons ButtonAnims
 
 	hover, pressed string
+	hoverSince     time.Time
 	scroll         map[string]float32
 	// Smooth scrolling: critically-damped spring target and velocity per
 	// moving scroll area, and when the last step ran.
@@ -100,6 +101,7 @@ const (
 	vkDelete        = 0x2E
 	srcCopy         = 0x00CC0020
 	timerAnimate    = 2
+	timerHover      = 3
 	selEdge         = 28 // px (logical) from the view's edge where selecting scrolls
 	// scrollSpringOmega is the angular frequency (rad/s) of the critically-damped
 	// smooth-scroll spring: smooth ramp-up, velocity-preserving retargeting on
@@ -220,6 +222,7 @@ func (h *host) paint() {
 		}
 	}
 	c := NewCtx(h.scale, h.metrics, time.Now(), h.hover, h.pressed, h.scroll)
+	c.HoverSince = h.hoverSince
 	c.ScrollTo = h.scrollSmoothly
 	c.SetScroll = func(id string, to float32) {
 		delete(h.scrollTo, id)
@@ -239,6 +242,12 @@ func (h *host) paint() {
 	c.Focus = h.focus
 	c.Buttons = &h.buttons
 	h.layout(c, float32(cw), float32(ch))
+	if c.nextRepaint > 0 {
+		ms := max(16, uint(c.nextRepaint.Milliseconds()))
+		procSetTimer.Call(h.hwnd, timerHover, uintptr(ms), 0)
+	} else {
+		procKillTimer.Call(h.hwnd, timerHover)
+	}
 	h.buttons.prune()
 	if h.focusScrollPending {
 		h.focusScrollDelta = h.scroll[h.focusScrollID] - h.focusScrollFrom
@@ -514,7 +523,13 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		h.Invalidate()
 		return 0, true
 	case wmTimer:
-		if wp == timerAnimate && !h.ripple.armed() && !h.ripple.ready() {
+		switch wp {
+		case timerAnimate:
+			if !h.ripple.armed() && !h.ripple.ready() {
+				h.Invalidate()
+			}
+		case timerHover:
+			procKillTimer.Call(h.hwnd, timerHover)
 			h.Invalidate()
 		}
 		return 0, true
@@ -542,6 +557,8 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		h.hand, h.ibeam = hand, ibeam
 		if id != h.hover {
 			h.hover = id
+			h.hoverSince = time.Now()
+			procKillTimer.Call(h.hwnd, timerHover)
 			tme := struct {
 				Size, Flags uint32
 				Track       uintptr
@@ -555,6 +572,8 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmMouseLeave:
 		if h.hover != "" {
 			h.hover = ""
+			h.hoverSince = time.Time{}
+			procKillTimer.Call(h.hwnd, timerHover)
 			h.Invalidate()
 		}
 		return 0, true

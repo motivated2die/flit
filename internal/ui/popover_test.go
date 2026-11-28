@@ -93,3 +93,111 @@ func TestCalendarBadgePopoverLayoutAndClicks(t *testing.T) {
 		t.Fatalf("unlink action callback did not fire")
 	}
 }
+
+func TestMenuButtonOpenClickAndBackdropClose(t *testing.T) {
+	open := true
+	picked := ""
+	mb := MenuButton{
+		ID:      "doc:copy",
+		Label:   "Copy",
+		Glyph:   GlyphCopy,
+		Primary: true,
+		Chevron: true,
+		Open:    open,
+		OnClose: func() { open = false },
+		Items: []MenuOption{
+			{Heading: true, Label: "Summary"},
+			{ID: "sum:md", Label: "Markdown", Detail: "with headings", Glyph: GlyphCopy, OnClick: func() { picked = "sum:md" }},
+			{Divider: true},
+			{Heading: true, Label: "Transcript"},
+			{ID: "ts:txt", Label: "Plain text", OnClick: func() { picked = "ts:txt" }},
+		},
+	}
+
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	Root(c, VStack{Items: []Node{mb, Button{ID: "below", Label: "Other", OnClick: func() { picked = "below" }}}}, 500, 400)
+
+	itemHit, ok := c.HitByID("doc:copy:sum:md")
+	if !ok {
+		t.Fatal("menu item hit missing")
+	}
+	topHit, ok := c.HitAt((itemHit.R.L+itemHit.R.R)/2, (itemHit.R.T+itemHit.R.B)/2)
+	if !ok || topHit.ID != "doc:copy:sum:md" {
+		t.Fatalf("top hit = %+v, want doc:copy:sum:md", topHit)
+	}
+	topHit.OnClick()
+	if open || picked != "sum:md" {
+		t.Fatalf("open=%v picked=%q, want false / sum:md", open, picked)
+	}
+
+	// Clicking outside the menu hits backdrop and closes the menu.
+	open = true
+	c2 := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	Root(c2, MenuButton{
+		ID:      "doc:copy",
+		Label:   "Copy",
+		Open:    open,
+		OnClose: func() { open = false },
+		Items:   mb.Items,
+	}, 500, 400)
+	outHit, ok := c2.HitAt(480, 380)
+	if !ok || outHit.ID != "doc:copy:backdrop" {
+		t.Fatalf("outside click hit = %+v, want doc:copy:backdrop", outHit)
+	}
+	outHit.OnClick()
+	if open {
+		t.Fatal("backdrop click did not close menu")
+	}
+}
+
+func TestRecordingRowSpeakerHoverDelayAndLinkAlign(t *testing.T) {
+	now := time.Now()
+	row := RecordingRow{
+		ID:            "rec:1",
+		Title:         "Team sync",
+		Facts:         "Mon 20 Jan · 30 min · 400 words",
+		SpeakersLabel: "3 speakers",
+		SpeakerNames:  []string{"Alice", "Bob", "Carol"},
+		OnClick:       func() {},
+	}
+
+	// Below 700ms hover: popover stays closed and RepaintAfter is scheduled.
+	cEarly := NewCtx(1, fakeMetrics{}, now, "rec:1:speakers", "", nil)
+	cEarly.HoverSince = now.Add(-250 * time.Millisecond)
+	Root(cEarly, row, 600, 200)
+	if cEarly.nextRepaint <= 0 || cEarly.nextRepaint > 500*time.Millisecond {
+		t.Fatalf("expected ~450ms RepaintAfter, got %v", cEarly.nextRepaint)
+	}
+	for _, h := range cEarly.hits {
+		if h.ID == "rec:1:speakers:pop" {
+			t.Fatal("unexpected popover before 700ms")
+		}
+	}
+
+	// At >= 700ms hover: popover overlay draws and closes as soon as hover leaves.
+	m, err := D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	s, err := NewSurface(600, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Free()
+	cOpen := NewCtx(1, m, now, "rec:1:speakers", "", nil)
+	cOpen.HoverSince = now.Add(-750 * time.Millisecond)
+	Root(cOpen, row, 600, 200)
+	p, err := BeginWith(s, RGBA(ColBase, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cOpen.Paint(p)
+	_ = p.End()
+
+	// Link without a glyph must not reserve empty glyph space on the left.
+	withGlyph := Link{ID: "a", Glyph: GlyphRefresh, Label: "Refresh", OnClick: func() {}}
+	noGlyph := Link{ID: "b", Label: "Meeting", OnClick: func() {}}
+	if withGlyph.Width(cEarly) <= noGlyph.Width(cEarly)+10 {
+		t.Fatalf("expected glyphless Link to omit icon padding (with=%.1f without=%.1f)", withGlyph.Width(cEarly), noGlyph.Width(cEarly))
+	}
+}

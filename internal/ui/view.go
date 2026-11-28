@@ -130,11 +130,13 @@ type Ctx struct {
 	Now   time.Time
 	// Interaction state, kept by the window between passes.
 	Hover, Pressed string
+	HoverSince     time.Time
 	Scroll         map[string]float32
 	// ScrollTo smoothly scrolls a scroll area to a target offset; SetScroll
 	// jumps immediately and cancels any running smooth scroll (dragging).
-	ScrollTo  func(id string, to float32)
-	SetScroll func(id string, to float32)
+	ScrollTo    func(id string, to float32)
+	SetScroll   func(id string, to float32)
+	nextRepaint time.Duration
 	// Buttons holds live per-button morph state (nil in static renders).
 	Buttons *ButtonAnims
 
@@ -256,6 +258,17 @@ func NewCtx(scale float32, m Metrics, now time.Time, hover, pressed string, scro
 
 // Px scales logical pixels to device pixels, rounded.
 func (c *Ctx) Px(v float32) float32 { return float32(math.Round(float64(v * c.Scale))) }
+
+// RepaintAfter asks the window to schedule a single repaint after d (used
+// for delayed hover popovers without spinning an animation timer).
+func (c *Ctx) RepaintAfter(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if c.nextRepaint == 0 || d < c.nextRepaint {
+		c.nextRepaint = d
+	}
+}
 
 // F scales a font.
 func (c *Ctx) F(f Font) Font { f.Size *= c.Scale; return f }

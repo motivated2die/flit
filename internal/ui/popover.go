@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"math"
 	"strings"
 )
@@ -157,7 +158,6 @@ func (b CalendarBadge) layoutPopover(c *Ctx, iconLeft float32, hitRect RectF, ro
 
 	popRect := RectF{popL, popT, popL + popW, curY + padY}
 	rad := c.Px(10)
-	edge := max(1, c.Px(1))
 
 	// Bridge the small gap between the icon hit box and the popover top so
 	// moving the pointer straight down keeps the popover open.
@@ -168,12 +168,7 @@ func (b CalendarBadge) layoutPopover(c *Ctx, iconLeft float32, hitRect RectF, ro
 	actionID := b.ID + ":action"
 	c.Draw(func(cv Canvas) {
 		// Soft drop shadow, hairline border, card surface.
-		for i, a := range []float32{0.10, 0.08, 0.06} {
-			d := c.Px(float32(3 + 3*i))
-			cv.RoundRect(RectF{popRect.L - d/2, popRect.T + c.Px(1), popRect.R + d/2, popRect.B + d}, rad+d/2, ColorF{0, 0, 0, a})
-		}
-		cv.RoundRect(popRect, rad, col(ColEdge))
-		cv.RoundRect(popRect.Inset(edge), rad-edge, col(ColCard))
+		DrawPopoverSurface(cv, popRect, rad, c.Scale)
 
 		if b.Header != "" {
 			cv.Text(b.Header, headerRect, fCap, col(ColFaint))
@@ -237,5 +232,265 @@ func (b CalendarBadge) layoutPopover(c *Ctx, iconLeft float32, hitRect RectF, ro
 	}
 	if b.Action != "" && b.OnAction != nil {
 		c.Click(actionID, actionRect, b.OnAction)
+	}
+}
+
+// DrawPopoverSurface paints the rounded popover background, hairline edge,
+// and soft multi-layer gradient shadow used across dropdowns and hover cards.
+func DrawPopoverSurface(cv Canvas, r RectF, radius, scale float32) {
+	px := func(v float32) float32 { return float32(math.Round(float64(v * scale))) }
+	edge := max(1, px(1))
+	alphas := []float32{0.16, 0.11, 0.065, 0.03}
+	if IsLight() {
+		alphas = []float32{0.08, 0.055, 0.035, 0.015}
+	}
+	for i, a := range alphas {
+		d := px(float32(3 + 3*i))
+		cv.RoundRect(RectF{r.L - d/2, r.T + px(1), r.R + d/2, r.B + d}, radius+d/2, ColorF{0, 0, 0, a})
+	}
+	cv.RoundRect(r, radius, col(ColEdge))
+	cv.RoundRect(r.Inset(edge), max(0, radius-edge), col(ColCard))
+}
+
+// MenuOption is one entry, section header, or divider in a MenuButton popover.
+type MenuOption struct {
+	ID      string
+	Label   string
+	Detail  string
+	Glyph   string
+	Heading bool // draws as an upper-case non-clickable section caption
+	Divider bool // draws a hairline separator
+	OnClick func()
+}
+
+// MenuButton is a pill button that opens a dropdown menu popover anchored below it.
+type MenuButton struct {
+	ID       string
+	Label    string
+	Glyph    string
+	Primary  bool
+	Disabled bool
+	Small    bool
+	Large    bool
+	Chevron  bool
+	Open     bool
+	OnToggle func()
+	OnClose  func()
+	Items    []MenuOption
+}
+
+func (m MenuButton) asButton() Button {
+	return Button{
+		ID:       m.ID,
+		Label:    m.Label,
+		Glyph:    m.Glyph,
+		Primary:  m.Primary,
+		Disabled: m.Disabled,
+		Small:    m.Small,
+		Large:    m.Large,
+	}
+}
+
+func (m MenuButton) Width(c *Ctx) float32 {
+	w := m.asButton().Width(c)
+	if m.Chevron {
+		w += c.Px(16)
+	}
+	return w
+}
+
+func (m MenuButton) Layout(c *Ctx, x, y, w float32) float32 {
+	b := m.asButton()
+	bw := b.Width(c)
+	if m.Chevron {
+		bw += c.Px(16)
+	}
+	bh := b.height(c)
+	r := RectF{x, y, x + bw, y + bh}
+
+	bg := col(ColControl)
+	text := col(ColText)
+	if m.Primary {
+		bg, text = col(ColText), col(ColInk)
+	}
+	if !m.Disabled && (c.Hover == m.ID || m.Open) {
+		if m.Primary {
+			bg = RGBA(ColText, 0.90)
+		} else {
+			bg = col(ColControlHi)
+		}
+	}
+	if m.Disabled {
+		text.A *= 0.35
+	}
+	f := c.F(b.font())
+	f.Center = true
+	glyphSz := c.Px(16)
+	if m.Small {
+		glyphSz = c.Px(14)
+	}
+	c.Draw(func(cv Canvas) {
+		cv.RoundRect(r, bh/2, bg)
+		pad := c.Px(16)
+		if m.Small {
+			pad = c.Px(11)
+		} else if m.Large {
+			pad = c.Px(22)
+		}
+		lx := r.L + pad
+		rx := r.R - pad
+		if m.Chevron {
+			cr := RectF{rx - c.Px(12), r.T, rx, r.B}
+			DrawIcon(cv, GlyphDown, cr, c.Px(12), text)
+			rx = cr.L - c.Px(4)
+		}
+		if m.Glyph != "" {
+			gr := RectF{lx, r.T, lx + glyphSz, r.B}
+			DrawIcon(cv, m.Glyph, gr, glyphSz, text)
+			lx = gr.R + c.Px(6)
+		}
+		if m.Label != "" {
+			cv.Text(m.Label, RectF{lx, r.T, rx, r.B}, f, text)
+		}
+	})
+	if !m.Disabled && m.OnToggle != nil {
+		c.Click(m.ID, r, m.OnToggle)
+	}
+
+	if m.Open && !m.Disabled && len(m.Items) > 0 {
+		clip := c.ClipRect()
+		c.Overlay(func(oc *Ctx) {
+			m.layoutMenu(oc, r, clip)
+		})
+	}
+	return bh
+}
+
+func (m MenuButton) layoutMenu(c *Ctx, anchor, clip RectF) {
+	c.Click(m.ID+":backdrop", RectF{0, 0, 1e6, 1e6}, func() {
+		if m.OnClose != nil {
+			m.OnClose()
+		}
+	})
+
+	pad := c.Px(6)
+	rowH := c.Px(28)
+	headH := c.Px(20)
+	divH := c.Px(9)
+	popW := max(c.Px(230), anchor.W())
+
+	fRow := c.F(fontBody)
+	fDetail := c.F(fontSmall)
+	fHead := c.F(fontCaption)
+	for _, it := range m.Items {
+		if it.Divider || it.Heading {
+			continue
+		}
+		rw := c.M.TextWidth(it.Label, fRow) + c.Px(44)
+		if it.Detail != "" {
+			rw += c.M.TextWidth(it.Detail, fDetail) + c.Px(16)
+		}
+		popW = max(popW, min(c.Px(340), rw))
+	}
+
+	popH := 2 * pad
+	for _, it := range m.Items {
+		switch {
+		case it.Divider:
+			popH += divH
+		case it.Heading:
+			popH += headH
+		default:
+			popH += rowH
+		}
+	}
+
+	popL := anchor.L
+	if clip.R > 0 && clip.R < 1e5 && popL+popW > clip.R-c.Px(16) {
+		popL = max(c.Px(16), clip.R-c.Px(16)-popW)
+	}
+	popT := anchor.B + c.Px(4)
+	menuR := RectF{popL, popT, popL + popW, popT + popH}
+	rad := c.Px(10)
+
+	c.HoverArea(m.ID+":pop", menuR)
+
+	type rowLayout struct {
+		id  string
+		opt MenuOption
+		r   RectF
+	}
+	var clickRows []rowLayout
+	type drawStep struct {
+		opt MenuOption
+		r   RectF
+		id  string
+	}
+	var steps []drawStep
+	cy := popT + pad
+	for idx, it := range m.Items {
+		switch {
+		case it.Divider:
+			steps = append(steps, drawStep{opt: it, r: RectF{popL + pad + c.Px(4), cy + divH/2, popL + popW - pad - c.Px(4), cy + divH/2 + max(1, c.Px(1))}})
+			cy += divH
+		case it.Heading:
+			steps = append(steps, drawStep{opt: it, r: RectF{popL + pad + c.Px(8), cy + c.Px(2), popL + popW - pad - c.Px(8), cy + headH}})
+			cy += headH
+		default:
+			id := fmt.Sprintf("%s:item:%d", m.ID, idx)
+			if it.ID != "" {
+				id = m.ID + ":" + it.ID
+			}
+			rr := RectF{popL + pad, cy, popL + popW - pad, cy + rowH}
+			steps = append(steps, drawStep{opt: it, r: rr, id: id})
+			clickRows = append(clickRows, rowLayout{id: id, opt: it, r: rr})
+			cy += rowH
+		}
+	}
+
+	c.Draw(func(cv Canvas) {
+		DrawPopoverSurface(cv, menuR, rad, c.Scale)
+		inPad := c.Px(8)
+		for _, st := range steps {
+			switch {
+			case st.opt.Divider:
+				cv.RoundRect(st.r, 0, col(ColDivider))
+			case st.opt.Heading:
+				cv.Text(strings.ToUpper(st.opt.Label), st.r, fHead, col(ColFaint))
+			default:
+				hi := c.Hover == st.id || c.Pressed == st.id
+				if hi {
+					cv.RoundRect(st.r, c.Px(6), col(ColControlHi))
+				}
+				lx := st.r.L + inPad
+				if st.opt.Glyph != "" {
+					gc := col(ColMuted)
+					if hi {
+						gc = col(ColText)
+					}
+					DrawIcon(cv, st.opt.Glyph, RectF{lx, st.r.T, lx + c.Px(15), st.r.B}, c.Px(14), gc)
+					lx += c.Px(21)
+				}
+				rx := st.r.R - inPad
+				if st.opt.Detail != "" {
+					dw := c.M.TextWidth(st.opt.Detail, fDetail) + c.Px(8)
+					cv.Text(st.opt.Detail, RectF{rx - dw, st.r.T, rx, st.r.B}, fDetail, col(ColMuted))
+					rx -= dw
+				}
+				cv.Text(st.opt.Label, RectF{lx, st.r.T, rx, st.r.B}, fRow, col(ColText))
+			}
+		}
+	})
+
+	for _, cr := range clickRows {
+		cr := cr
+		if cr.opt.OnClick != nil {
+			c.Click(cr.id, cr.r, func() {
+				if m.OnClose != nil {
+					m.OnClose()
+				}
+				cr.opt.OnClick()
+			})
+		}
 	}
 }

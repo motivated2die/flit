@@ -480,18 +480,8 @@ func (t TextField) layoutSuggestions(c *Ctx, anchor RectF, items []Suggestion, s
 	onCommit := t.OnCommit
 	c.Overlay(func(oc *Ctx) {
 		radius := oc.Px(10)
-		edge := max(1, oc.Px(1))
-		alphas := []float32{0.16, 0.11, 0.065, 0.03}
-		if IsLight() {
-			alphas = []float32{0.08, 0.055, 0.035, 0.015}
-		}
 		oc.Draw(func(cv Canvas) {
-			for i, a := range alphas {
-				d := oc.Px(float32(3 + 3*i))
-				cv.RoundRect(RectF{menu.L - d/2, menu.T + oc.Px(1), menu.R + d/2, menu.B + d}, radius+d/2, ColorF{0, 0, 0, a})
-			}
-			cv.RoundRect(menu, radius, col(ColEdge))
-			cv.RoundRect(menu.Inset(edge), max(0, radius-edge), col(ColCard))
+			DrawPopoverSurface(cv, menu, radius, oc.Scale)
 		})
 		fLabel := oc.F(fontBody)
 		fDetail := oc.F(fontSmall)
