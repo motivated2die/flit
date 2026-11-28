@@ -55,10 +55,19 @@ func TestSummarySection(t *testing.T) {
 		t.Error("cancel kept the run")
 	}
 
-	// Top Copy button is disabled before a summary exists, and neither Copy as
-	// Markdown nor Transcribe again live in the top action bar anymore.
-	if b := findButton([]ui.Node{a.sessionActions(s)}, "session:copy"); b == nil || !b.Disabled {
-		t.Errorf("top Copy button should exist and be disabled before summary: %+v", b)
+	// Top Copy menu button offers Transcript/Notes before a summary exists
+	// (without Summary items), and neither Copy as Markdown nor Transcribe
+	// again live in the top action bar anymore.
+	hasMenuItem := func(m *ui.MenuButton, optID string) bool {
+		for _, it := range m.Items {
+			if it.ID == optID {
+				return true
+			}
+		}
+		return false
+	}
+	if m := findMenuButton([]ui.Node{a.sessionActions(s)}, "session:copy"); m == nil || m.Disabled || m.Primary || !hasMenuItem(m, "transcript:text") || hasMenuItem(m, "summary:md") {
+		t.Errorf("top Copy menu should be enabled (non-primary) with transcript options and no summary options before summary: %+v", m)
 	}
 	if b := findButton([]ui.Node{a.sessionActions(s)}, "session:md"); b != nil {
 		t.Error("top bar should not have Copy as Markdown")
@@ -67,15 +76,15 @@ func TestSummarySection(t *testing.T) {
 		t.Error("top bar should not have Transcribe again")
 	}
 
-	// Written: the editor, Copy & Copy as text, Write again, top Copy enabled,
-	// and Transcript caption has Transcribe again + Copy links.
+	// Written: the editor, Copy & Copy as text, Write again, top Copy primary
+	// with summary options, and Transcript caption has Transcribe again + Copy links.
 	if err := s.SaveSummary("## Zusammenfassung\n\nRelease am Freitag.\n", session.SummaryInfo{Model: "qwen3.5-2b"}); err != nil {
 		t.Fatal(err)
 	}
 	delete(a.summaries, id) // as summaryEnded does
 	c, _ = ui.LayoutFrame(a.frame(), 960, 2400, 1, "")
-	if b := findButton([]ui.Node{a.sessionActions(s)}, "session:copy"); b == nil || b.Disabled || !b.Primary {
-		t.Errorf("top Copy button should be enabled and primary once summary exists: %+v", b)
+	if m := findMenuButton([]ui.Node{a.sessionActions(s)}, "session:copy"); m == nil || m.Disabled || !m.Primary || !hasMenuItem(m, "summary:md") {
+		t.Errorf("top Copy menu should be primary with summary options once summary exists: %+v", m)
 	}
 	if _, ok := c.EditorTarget("summary:" + id); !ok {
 		t.Error("the summary isn't shown in an editor")
@@ -368,6 +377,31 @@ func findButton(nodes []ui.Node, id string) *ui.Button {
 		case ui.VStack:
 			if b := findButton(v.Items, id); b != nil {
 				return b
+			}
+		}
+	}
+	return nil
+}
+
+// findMenuButton finds a menu button by ID in a tree of nodes.
+func findMenuButton(nodes []ui.Node, id string) *ui.MenuButton {
+	for _, n := range nodes {
+		switch v := n.(type) {
+		case ui.MenuButton:
+			if v.ID == id {
+				return &v
+			}
+		case ui.Card:
+			if m := findMenuButton(v.Items, id); m != nil {
+				return m
+			}
+		case ui.HStack:
+			if m := findMenuButton(v.Items, id); m != nil {
+				return m
+			}
+		case ui.VStack:
+			if m := findMenuButton(v.Items, id); m != nil {
+				return m
 			}
 		}
 	}

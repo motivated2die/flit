@@ -171,6 +171,26 @@ func (a *App) personMeetings(personID string) []personMeeting {
 	return out
 }
 
+// pruneOrphanPerson removes a known-person record when clearing or replacing a
+// speaker slot leaves them with no tagged meetings and no saved voiceprints
+// (for instance after a typo while naming a new speaker).
+func (a *App) pruneOrphanPerson(id string) {
+	if id == "" {
+		return
+	}
+	lib := a.peopleLib()
+	p := lib.ByID(id)
+	if p == nil || len(p.Fingerprints) > 0 || len(a.personMeetings(id)) > 0 {
+		return
+	}
+	if !lib.DeletePerson(id) {
+		return
+	}
+	a.savePeople()
+	a.unlinkPersonFromSessions(id)
+	a.countUsage()
+}
+
 func (a *App) toggleExpandPerson(id string) {
 	if a.expandedPeople == nil {
 		a.expandedPeople = map[string]bool{}
@@ -224,6 +244,7 @@ func (a *App) personCard(p speakerid.Person, meetings []personMeeting, expanded 
 	header := ui.PersonHeader{
 		ID:       cardID,
 		NameID:   nameID,
+		NameText: p.Name,
 		Glyph:    ui.GlyphUser,
 		Expanded: expanded,
 		Detail:   fmt.Sprintf("%s · %s", plural(len(meetings), "meeting"), plural(len(p.Fingerprints), "voiceprint")),

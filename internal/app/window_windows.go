@@ -118,6 +118,7 @@ func (a *App) go_(page string) {
 	}
 	a.confirm = ""
 	a.uninstallAsk = false
+	a.copyMenuOpen = false
 	a.saveAllNotes()
 	if page != a.page {
 		a.tsQuery, a.tsIndex, a.tsJump = "", 0, false // a search belongs to its page
@@ -144,7 +145,7 @@ func (a *App) go_(page string) {
 // if open, returns from a meeting detail page to Meetings (or Home while
 // actively recording), and returns from any other page to Home.
 func (a *App) navigateBack() {
-	if a.uninstallAsk {
+	if a.uninstallAsk || a.copyMenuOpen {
 		a.closePopover()
 		return
 	}

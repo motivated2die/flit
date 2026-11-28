@@ -468,7 +468,8 @@ func (a *App) recordingRows(list []*session.Session, scope string, snippets map[
 		glyph, spinning := a.meetingRowIcon(s)
 		rows = append(rows, ui.RecordingRow{
 			ID: scope + ":" + s.Meta.ID, Glyph: glyph, Live: a.rec != nil && a.rec.sess.Dir == s.Dir, Spinning: spinning,
-			Title: sessionTitle(s), Facts: a.facts(s), Snippet: snippet, Trailing: a.stateText(s),
+			Title: sessionTitle(s), Facts: a.factsBase(s), SpeakersLabel: a.speakersLabel(s), SpeakerNames: a.namedSpeakers(s),
+			Snippet: snippet, Trailing: a.stateText(s),
 			OnClick: func() {
 				if a.isRecording(s) {
 					a.openNotes(s) // the running meeting: straight to its title or notes
@@ -535,18 +536,69 @@ func (a *App) meetingRowIcon(s *session.Session) (glyph string, spinning bool) {
 	return ui.GlyphFileSignal, false
 }
 
-// facts is a recording's when, length, words and speakers.
+// facts is a recording's when, words and speakers.
 func (a *App) facts(s *session.Session) string {
+	base := a.factsBase(s)
+	if sp := a.speakersLabel(s); sp != "" {
+		return base + " · " + sp
+	}
+	return base
+}
+
+func (a *App) factsBase(s *session.Session) string {
 	parts := []string{sessionWhen(s)}
 	if s.Meta.State == session.Ready {
 		if w := a.wordCount(s); w > 0 {
 			parts = append(parts, plural(w, "word"))
 		}
-		if n := a.speakerCount(s); n > 1 {
-			parts = append(parts, plural(n, "speaker"))
-		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+func (a *App) speakersLabel(s *session.Session) string {
+	if s.Meta.State != session.Ready {
+		return ""
+	}
+	if n := a.speakerCount(s); n > 1 {
+		return plural(n, "speaker")
+	}
+	return ""
+}
+
+// namedSpeakers lists resolved/named speakers in s (skipping unnamed default
+// slots) for the Meetings overview hover preview.
+func (a *App) namedSpeakers(s *session.Session) []string {
+	if s.Meta.State != session.Ready {
+		return nil
+	}
+	names := a.sessionNames(s)
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			return
+		}
+		k := strings.ToLower(v)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, v)
+	}
+	for _, sp := range a.speakers(s) {
+		switch {
+		case sp.Track == transcript.Me && sp.Speaker == 0:
+			add(names.Me)
+		case sp.Track == transcript.Me:
+			add(names.MeSpeakers[sp.Speaker])
+		case sp.Speaker == 0:
+			add(names.Them)
+		default:
+			add(names.Speakers[sp.Speaker])
+		}
+	}
+	return out
 }
 
 // speakerCount counts Me and Them's speakers (Them as one undiarized).
@@ -665,21 +717,79 @@ func (a *App) filesCard(s *session.Session) ui.Node {
 	return ui.Card{Gap: 2, Items: rows}
 }
 
-// sessionActions are a recording's top actions: Copy (the summary) and Open folder.
+// sessionActions are a recording's top actions: Copy menu (summary, notes,
+// transcript variants) and Open folder.
 func (a *App) sessionActions(s *session.Session) ui.Node {
 	var btns []ui.Node
-	if s.Meta.State == session.Ready {
+	ready := s.Meta.State == session.Ready
+	hasSummary := a.hasSummary(s)
+	hasNotes := a.hasNotes(s)
+	if hasSummary || hasNotes || ready {
 		id := s.Meta.ID
-		hasSummary := a.summaryFor(s) != nil
 		label := "Copy"
 		if a.copied == "session:copy:"+id && time.Since(a.copiedAt) < copiedFor {
 			label = "Copied"
 		}
-		btns = append(btns, ui.Button{ID: "session:copy", Label: label, Glyph: ui.GlyphCopy, Primary: hasSummary, Disabled: !hasSummary,
-			OnClick: func() { a.copySummary(id, true, "session:copy:"+id) }})
+		btns = append(btns, ui.MenuButton{
+			ID:       "session:copy",
+			Label:    label,
+			Glyph:    ui.GlyphCopy,
+			Primary:  hasSummary,
+			Chevron:  true,
+			Open:     a.copyMenuOpen,
+			OnToggle: func() { a.copyMenuOpen = !a.copyMenuOpen; a.invalidate() },
+			OnClose:  func() { a.copyMenuOpen = false; a.invalidate() },
+			Items:    a.copyMenuOptions(s, hasSummary, hasNotes, ready),
+		})
 	}
 	btns = append(btns, ui.Button{ID: "session:folder", Label: "Open folder", Glyph: ui.GlyphFolder, OnClick: func() { openFolder(s.Dir) }})
 	return ui.HStack{Gap: 8, Items: btns}
+}
+
+func (a *App) copyMenuOptions(s *session.Session, hasSummary, hasNotes, ready bool) []ui.MenuOption {
+	id := s.Meta.ID
+	key := "session:copy:" + id
+	closeAndCopy := func(fn func()) func() {
+		return func() {
+			a.copyMenuOpen = false
+			fn()
+		}
+	}
+	var items []ui.MenuOption
+	if hasSummary {
+		items = append(items,
+			ui.MenuOption{Label: "Summary", Heading: true},
+			ui.MenuOption{ID: "summary:md", Glyph: ui.GlyphFileTextAI, Label: "Markdown",
+				OnClick: closeAndCopy(func() { a.copySummary(id, true, key) })},
+			ui.MenuOption{ID: "summary:text", Glyph: ui.GlyphArticle, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copySummary(id, false, key) })},
+		)
+	}
+	if hasNotes {
+		if len(items) > 0 {
+			items = append(items, ui.MenuOption{Divider: true})
+		}
+		items = append(items,
+			ui.MenuOption{Label: "Notes", Heading: true},
+			ui.MenuOption{ID: "notes:md", Glyph: ui.GlyphArticle, Label: "Markdown",
+				OnClick: closeAndCopy(func() { a.copyNotesAs(id, true, key) })},
+			ui.MenuOption{ID: "notes:text", Glyph: ui.GlyphCopy, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copyNotesAs(id, false, key) })},
+		)
+	}
+	if ready {
+		if len(items) > 0 {
+			items = append(items, ui.MenuOption{Divider: true})
+		}
+		items = append(items,
+			ui.MenuOption{Label: "Transcript", Heading: true},
+			ui.MenuOption{ID: "transcript:text", Glyph: ui.GlyphFileSignal, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copyTranscriptAs(s, false, key) })},
+			ui.MenuOption{ID: "transcript:md", Glyph: ui.GlyphArticle, Label: "Markdown",
+				OnClick: closeAndCopy(func() { a.copyTranscriptAs(s, true, key) })},
+		)
+	}
+	return items
 }
 
 // transcriptLinks are the actions beside the Transcript caption: Transcribe

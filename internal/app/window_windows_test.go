@@ -17,6 +17,7 @@ import (
 	"github.com/motivated2die/flit/internal/coreaudio"
 	"github.com/motivated2die/flit/internal/detect"
 	"github.com/motivated2die/flit/internal/models"
+	"github.com/motivated2die/flit/internal/notes"
 	"github.com/motivated2die/flit/internal/session"
 	"github.com/motivated2die/flit/internal/transcript"
 	"github.com/motivated2die/flit/internal/ui"
@@ -1164,6 +1165,11 @@ func TestSpeakerIdentityFlow(t *testing.T) {
 	if _, err := ui.RenderFrame(a.frame(), 960, 640, 1, "", nil); err != nil {
 		t.Fatalf("render People page: %v", err)
 	}
+	// Active inline edit of Alice's name fits cleanly in single-line PersonHeader.
+	editCtx := ui.NewCtx(1, collapsedCtx.M, time.Now(), "", "", nil)
+	editCtx.Edit = &ui.Editing{ID: "person:name:" + alice.ID, Text: []rune(alice.Name), All: true}
+	editCtx.StartEdit = func(string, string, int) {}
+	ui.Root(editCtx, a.peoplePage(), 720, 800)
 
 	// Delete the fingerprint from s0 -> leaves only s2's fingerprint.
 	var s0FP string
@@ -1220,4 +1226,116 @@ func (a *App) testLayoutCtxPage(t *testing.T) *ui.Ctx {
 	c.StartEdit = func(string, string, int) {}
 	ui.Root(c, a.peoplePage(), 720, 800)
 	return c
+}
+
+func TestOrphanPersonPrunedAndSessionUI(t *testing.T) {
+	a := testApp(t)
+	a.cfg.SpeakerVoices = true
+	if len(a.sessions) < 2 {
+		t.Fatalf("need 2 sessions, got %d", len(a.sessions))
+	}
+	s0, s1 := a.sessions[0], a.sessions[1]
+	s0.Meta.State, s1.Meta.State = session.Ready, session.Ready
+	segs := []transcript.Segment{
+		{Start: time.Second, End: 2 * time.Second, Track: transcript.Them, Speaker: 1, Text: "Hello there"},
+		{Start: 3 * time.Second, End: 4 * time.Second, Track: transcript.Them, Speaker: 2, Text: "Hi back"},
+	}
+	b, err := json.Marshal(session.Result{Segments: segs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s0.Path(session.TranscriptJSON), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s1.Path(session.TranscriptJSON), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = s0.SetNames(transcript.Names{})
+	_ = s1.SetNames(transcript.Names{})
+	a.forget(s0)
+	a.forget(s1)
+	_ = s0.SaveSpeakerVectors(session.VectorFile{ModelID: "cam", Vectors: []session.SpeakerVector{
+		{Track: transcript.Them, Speaker: 1, ModelID: "cam", Vector: []float32{1, 0, 0}, SpeechSec: 4, Purity: 0.9},
+		{Track: transcript.Them, Speaker: 2, ModelID: "cam", Vector: []float32{0, 1, 0}, SpeechSec: 4, Purity: 0.9},
+	}})
+
+	// 1. Typo person enrolled on a single slot is pruned when cleared.
+	a.assignSpeakerPerson(s0, transcript.Them, 1, "", "Typo Name")
+	if a.peopleLib().ByName("Typo Name") == nil {
+		t.Fatal("expected Typo Name to be created")
+	}
+	a.assignSpeakerPerson(s0, transcript.Them, 1, "", "")
+	if a.peopleLib().ByName("Typo Name") != nil {
+		t.Fatal("clearing sole slot should prune orphan Typo Name")
+	}
+
+	// 2. Wrong name replaced with another person is pruned while Real Person stays.
+	a.assignSpeakerPerson(s0, transcript.Them, 1, "", "Wrong Name")
+	a.assignSpeakerPerson(s0, transcript.Them, 1, "", "Real Person")
+	if a.peopleLib().ByName("Wrong Name") != nil {
+		t.Fatal("replacing sole slot should prune orphan Wrong Name")
+	}
+	realP := a.peopleLib().ByName("Real Person")
+	if realP == nil {
+		t.Fatal("expected Real Person to remain")
+	}
+
+	// 3. Person still tagged in s1 is kept when cleared from s0.
+	a.assignSpeakerPerson(s1, transcript.Them, 1, realP.ID, realP.Name)
+	a.assignSpeakerPerson(s0, transcript.Them, 1, "", "")
+	if a.peopleLib().ByID(realP.ID) == nil {
+		t.Fatal("person still tagged in s1 must NOT be pruned")
+	}
+
+	// 4. Meetings page namedSpeakers & RecordingRow hover wiring (only named slots).
+	a.assignSpeakerPerson(s0, transcript.Them, 1, realP.ID, realP.Name)
+	gotNames := a.namedSpeakers(s0)
+	if len(gotNames) != 1 || gotNames[0] != "Real Person" {
+		t.Fatalf("namedSpeakers = %v, want [Real Person]", gotNames)
+	}
+	rowNode := a.recordingRows([]*session.Session{s0}, "rec", nil)
+	card, ok := rowNode.(ui.Card)
+	if !ok || len(card.Items) != 1 {
+		t.Fatalf("expected 1 recording row in card, got %T", rowNode)
+	}
+	row, ok := card.Items[0].(ui.RecordingRow)
+	if !ok || row.SpeakersLabel != "2 speakers" || len(row.SpeakerNames) != 1 || row.SpeakerNames[0] != "Real Person" {
+		t.Fatalf("unexpected RecordingRow speaker hover fields: %+v", row)
+	}
+
+	// 5. Session Copy menu popover shows available Notes / Summary / Transcript options.
+	_ = s0.SaveNotes(notes.Parse("- action item\n"))
+	_ = s0.SaveSummary("## Key points\n\n- done\n", session.SummaryInfo{})
+	m, err := ui.D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	c := ui.NewCtx(1, m, time.Now(), "", "", nil)
+	ui.Root(c, a.sessionActions(s0), 720, 600)
+	copyHit, ok := c.HitByID("session:copy")
+	if !ok {
+		t.Fatal("expected session:copy button hit")
+	}
+	copyHit.OnClick()
+	if !a.copyMenuOpen {
+		t.Fatal("clicking session:copy should open copy popover")
+	}
+	openCtx := ui.NewCtx(1, m, time.Now(), "", "", nil)
+	ui.Root(openCtx, a.sessionActions(s0), 720, 600)
+	for _, wantID := range []string{
+		"session:copy:summary:md",
+		"session:copy:summary:text",
+		"session:copy:notes:md",
+		"session:copy:notes:text",
+		"session:copy:transcript:text",
+		"session:copy:transcript:md",
+	} {
+		if _, ok := openCtx.HitByID(wantID); !ok {
+			t.Fatalf("missing copy menu option %q when open", wantID)
+		}
+	}
+	a.closePopover()
+	if a.copyMenuOpen {
+		t.Fatal("closePopover should close copyMenuOpen")
+	}
 }

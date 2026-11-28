@@ -158,9 +158,13 @@ func (a *App) assignSpeakerPerson(s *session.Session, track transcript.Track, sp
 	name := strings.Join(strings.Fields(rawName), " ")
 	names := s.Names()
 	slot := transcript.SlotKey(track, speaker)
+	var prevPersonID string
+	if names.Meta != nil {
+		prevPersonID = names.Meta[slot].PersonID
+	}
 
 	if name == "" && personID == "" {
-		if a.cfg.SpeakerVoices {
+		if a.cfg.SpeakerVoices || prevPersonID != "" {
 			if a.peopleLib().RemoveBySlot(s.Meta.ID, string(track), speaker) > 0 {
 				a.savePeople()
 			}
@@ -173,12 +177,18 @@ func (a *App) assignSpeakerPerson(s *session.Session, track transcript.Track, sp
 		if err := s.SetNames(names); err != nil {
 			logx.Printf("clearing speaker of %s: %v", s.Meta.ID, err)
 		}
+		a.pruneOrphanPerson(prevPersonID)
 		a.forget(s)
 		a.invalidate()
 		return
 	}
 
 	if !a.cfg.SpeakerVoices && personID == "" {
+		if prevPersonID != "" {
+			if a.peopleLib().RemoveBySlot(s.Meta.ID, string(track), speaker) > 0 {
+				a.savePeople()
+			}
+		}
 		names.SetSlot(track, speaker, name)
 		if names.Meta != nil {
 			delete(names.Meta, slot)
@@ -186,6 +196,7 @@ func (a *App) assignSpeakerPerson(s *session.Session, track transcript.Track, sp
 		if err := s.SetNames(names); err != nil {
 			logx.Printf("renaming a speaker of %s: %v", s.Meta.ID, err)
 		}
+		a.pruneOrphanPerson(prevPersonID)
 		a.forget(s)
 		a.invalidate()
 		return
@@ -268,6 +279,9 @@ func (a *App) assignSpeakerPerson(s *session.Session, track transcript.Track, sp
 	a.savePeople()
 	if err := s.SetNames(names); err != nil {
 		logx.Printf("saving speaker of %s: %v", s.Meta.ID, err)
+	}
+	if prevPersonID != "" && prevPersonID != person.ID {
+		a.pruneOrphanPerson(prevPersonID)
 	}
 	if a.cfg.SpeakerVoices {
 		if _, err := s.MatchSpeakers(lib, a.seriesPeopleFor(s), a.speakerModelID(), a.cfg.SpeakerAutoTag); err != nil {

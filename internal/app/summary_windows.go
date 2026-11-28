@@ -458,6 +458,11 @@ func (a *App) setSumInstr(id, t string) {
 // formatting) or plain text, and flashes "Copied" on key.
 func (a *App) copySummary(id string, markdown bool, key string) {
 	ns := a.summaries[id]
+	if ns == nil {
+		if s := a.sessionByID(id); s != nil {
+			ns = a.summaryFor(s)
+		}
+	}
 	if ns == nil || a.tray == nil {
 		return
 	}

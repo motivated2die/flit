@@ -355,8 +355,19 @@ func (a *App) notesSection(s *session.Session, caption bool) []ui.Node {
 // copyNotes copies all of recording id's notes: Markdown (with HTML for
 // apps that paste formatting) or plain text.
 func (a *App) copyNotes(id string, markdown bool) {
+	a.copyNotesAs(id, markdown, "")
+}
+
+// copyNotesAs copies recording id's notes as Markdown (with HTML) or plain text
+// and flashes "Copied" on key (defaulting to notes:md:<id> or notes:text:<id>).
+func (a *App) copyNotesAs(id string, markdown bool, key string) {
 	ns := a.notes[id]
 	if ns == nil {
+		if s := a.sessionByID(id); s != nil {
+			ns = a.notesFor(s)
+		}
+	}
+	if ns == nil || a.tray == nil {
 		return
 	}
 	var err error
@@ -369,9 +380,11 @@ func (a *App) copyNotes(id string, markdown bool) {
 		logx.Printf("copying notes: %v", err)
 		return
 	}
-	key := "notes:text:" + id
-	if markdown {
-		key = "notes:md:" + id
+	if key == "" {
+		key = "notes:text:" + id
+		if markdown {
+			key = "notes:md:" + id
+		}
 	}
 	a.copied, a.copiedAt = key, time.Now()
 	a.invalidate()
