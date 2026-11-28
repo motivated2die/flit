@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/motivated2die/flit/internal/notes"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // HasNotes reports whether the recording has non-empty notes on disk.
@@ -25,7 +26,7 @@ func (s *Session) HasNotes() bool {
 // Notes reads the recording's notes: notes.md, with the lines' typing
 // times from notes.json (an empty doc when there are none).
 func (s *Session) Notes() (notes.Doc, error) {
-	b, err := os.ReadFile(s.Path(NotesFile))
+	b, err := vault.ReadFile(s.Path(NotesFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return notes.Doc{}, nil
 	}
@@ -34,7 +35,7 @@ func (s *Session) Notes() (notes.Doc, error) {
 	}
 	d := notes.Parse(string(b))
 	var t notes.Times
-	if tb, err := os.ReadFile(s.Path(NotesTimesFile)); err == nil && json.Unmarshal(tb, &t) == nil {
+	if tb, err := vault.ReadFile(s.Path(NotesTimesFile)); err == nil && json.Unmarshal(tb, &t) == nil {
 		d.ApplyTimes(t)
 	}
 	return d, nil

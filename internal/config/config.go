@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // Config holds the user's settings. Fields absent from an older file keep
@@ -125,17 +127,37 @@ func Dir() string {
 	return filepath.Join(base, "flit")
 }
 
+// SecretsFile holds the encrypted sensitive subset of Config in dataDir.
+const SecretsFile = "secrets.json"
+
+// Secrets holds sensitive Config fields stored encrypted in secrets.json when
+// a vault is active.
+type Secrets struct {
+	CalendarURL string   `json:"calendarUrl,omitempty"`
+	FirstName   string   `json:"firstName,omitempty"`
+	LastName    string   `json:"lastName,omitempty"`
+	Vocabulary  []string `json:"vocabulary,omitempty"`
+}
+
 // Path is config.json in dir.
 func Path(dir string) string { return filepath.Join(dir, "config.json") }
 
-// Load reads dir's config.json. A missing file gives the defaults. A file
-// that can't be parsed is kept as config.broken-<time>.json (so nothing is
-// silently lost when the defaults are saved over it) and the defaults are
-// returned with an error saying so.
+// SecretsPath is secrets.json in dir.
+func SecretsPath(dir string) string { return filepath.Join(dir, SecretsFile) }
+
+// Load reads dir's config.json (and secrets.json when a vault is active for dir).
+// A missing file gives the defaults. A file that can't be parsed is kept as
+// config.broken-<time>.json (so nothing is silently lost when the defaults are
+// saved over it) and the defaults are returned with an error saying so.
 func Load(dir string) (Config, error) {
 	cfg := Default()
 	b, err := os.ReadFile(Path(dir))
 	if errors.Is(err, os.ErrNotExist) {
+		if vault.ForPath(dir) != nil {
+			if serr := LoadSecrets(dir, &cfg); serr != nil {
+				return cfg, serr
+			}
+		}
 		return cfg, nil
 	}
 	if err != nil {
@@ -156,13 +178,68 @@ func Load(dir string) (Config, error) {
 		}
 		cfg.YourName = ""
 	}
+	if vault.ForPath(dir) != nil {
+		if serr := LoadSecrets(dir, &cfg); serr != nil {
+			return cfg, serr
+		}
+	}
 	return cfg, nil
 }
 
-// Save writes cfg atomically (temporary file, then rename).
+// LoadSecrets reads secrets.json (via vault) and overlays sensitive fields onto
+// cfg. Missing secrets.json returns nil so legacy plaintext fields in config.json
+// are preserved until the next Save migrates them.
+func LoadSecrets(dir string, cfg *Config) error {
+	b, err := vault.ReadFile(SecretsPath(dir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var s Secrets
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("%s: %w", SecretsFile, err)
+	}
+	cfg.CalendarURL = s.CalendarURL
+	cfg.FirstName = s.FirstName
+	cfg.LastName = s.LastName
+	cfg.YourName = ""
+	cfg.Vocabulary = s.Vocabulary
+	return nil
+}
+
+// SaveSecrets encrypts and persists the sensitive fields of cfg to secrets.json.
+func SaveSecrets(dir string, cfg Config) error {
+	s := Secrets{
+		CalendarURL: cfg.CalendarURL,
+		FirstName:   cfg.First(),
+		LastName:    cfg.Last(),
+		Vocabulary:  cfg.Vocabulary,
+	}
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return vault.WriteFileAtomic(SecretsPath(dir), append(b, '\n'))
+}
+
+// Save writes cfg atomically (temporary file, then rename). When a vault is
+// active for dir, sensitive fields are split into encrypted secrets.json and
+// omitted from plaintext config.json.
 func Save(dir string, cfg Config) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	if vault.ForPath(dir) != nil {
+		if err := SaveSecrets(dir, cfg); err != nil {
+			return err
+		}
+		cfg.CalendarURL = ""
+		cfg.FirstName = ""
+		cfg.LastName = ""
+		cfg.YourName = ""
+		cfg.Vocabulary = nil
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -172,7 +249,7 @@ func Save(dir string, cfg Config) error {
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, Path(dir))
+	return vault.WriteAtomicRenameRetry(tmp, Path(dir))
 }
 
 // ProviderEnabled reports whether a meeting app triggers prompts.

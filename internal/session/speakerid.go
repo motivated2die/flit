@@ -14,6 +14,7 @@ import (
 	"github.com/motivated2die/flit/internal/pipeline"
 	"github.com/motivated2die/flit/internal/speakerid"
 	"github.com/motivated2die/flit/internal/transcript"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // SpeakerVector holds the centroid voiceprint and per-clip embeddings extracted
@@ -42,7 +43,7 @@ type VectorFile struct {
 // LoadSpeakerVectors reads speaker_vectors.json if present. Missing files
 // return an empty VectorFile and nil error.
 func (s *Session) LoadSpeakerVectors() (VectorFile, error) {
-	b, err := os.ReadFile(s.Path(SpeakerVectorsFile))
+	b, err := vault.ReadFile(s.Path(SpeakerVectorsFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return VectorFile{}, nil
 	}

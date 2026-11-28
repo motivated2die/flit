@@ -11,6 +11,7 @@ import (
 	"github.com/motivated2die/flit/internal/audio/track"
 	"github.com/motivated2die/flit/internal/pipeline"
 	"github.com/motivated2die/flit/internal/transcript"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // minMicDiarizeSpeech is the minimum post-echo speech on the microphone
@@ -303,7 +304,7 @@ func (s *Session) FindSpeakers(ctx context.Context, d pipeline.Diarizer) error {
 
 // Segments reads transcript.json (the full, untrimmed transcript).
 func (s *Session) Segments() ([]transcript.Segment, error) {
-	b, err := os.ReadFile(s.Path(TranscriptJSON))
+	b, err := vault.ReadFile(s.Path(TranscriptJSON))
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +379,7 @@ func (s *Session) saveAndReformat() error {
 // Names reads the names the user gave the speakers (none: the defaults).
 func (s *Session) Names() transcript.Names {
 	var n transcript.Names
-	if b, err := os.ReadFile(s.Path(SpeakersFile)); err == nil {
+	if b, err := vault.ReadFile(s.Path(SpeakersFile)); err == nil {
 		_ = json.Unmarshal(b, &n)
 	}
 	return n
@@ -460,14 +461,10 @@ func (s *Session) writeFormattedWith(segs []transcript.Segment, title string, na
 	return writeAtomic(s.Path(TranscriptMD), []byte(transcript.Format(h, trimmed, names, transcript.Markdown)))
 }
 
-// writeAtomic replaces a file through a temporary one, so a reader never
-// sees half of it.
+// writeAtomic replaces a file through a temporary one, encrypting when a
+// vault is active for path.
 func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return vault.WriteFileAtomic(path, b)
 }
 
 // Header is the transcript's first line.
@@ -484,6 +481,6 @@ func (s *Session) Transcript(markdown bool) (string, error) {
 	if markdown {
 		name = TranscriptMD
 	}
-	b, err := os.ReadFile(s.Path(name))
+	b, err := vault.ReadFile(s.Path(name))
 	return string(b), err
 }

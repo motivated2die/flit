@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/motivated2die/flit/internal/vault"
 	"golang.org/x/sys/windows"
 )
 
@@ -267,7 +268,7 @@ func readSampleBytes(s uintptr) []byte {
 type Writer struct {
 	dstPath string
 	aacPath string
-	f       *os.File
+	f       vault.SyncWriteCloser
 	bw      *bufio.Writer
 	format  Format
 	rateIdx int
@@ -382,7 +383,7 @@ func Create(path string, format Format) (*Writer, error) {
 	call(enc, 23, mftMsgBeginStream, 0)
 
 	aacPath := path + ScratchSuffix
-	f, err := os.Create(aacPath)
+	f, err := vault.CreateStreamFile(aacPath)
 	if err != nil {
 		release(enc)
 		return nil, err
@@ -552,7 +553,7 @@ func (w *Writer) Close() error {
 		return firstErr
 	}
 	// Remux the crash-safe ADTS file into the final fast-start .m4a file.
-	src, err := os.Open(w.aacPath)
+	src, err := vault.OpenAudioReader(w.aacPath)
 	if err != nil {
 		return err
 	}

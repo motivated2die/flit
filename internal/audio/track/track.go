@@ -6,11 +6,11 @@ package track
 import (
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/motivated2die/flit/internal/audio/dsp"
 	"github.com/motivated2die/flit/internal/audio/m4a"
 	"github.com/motivated2die/flit/internal/audio/wav"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // File is a seekable audio track (.m4a, .aac, or .wav).
@@ -35,7 +35,7 @@ func (m m4aAdapter) Channels() int   { return m.Format.Channels }
 
 // Open opens a .wav, .m4a, or growing .aac file by inspecting its header.
 func Open(path string) (File, error) {
-	f, err := os.Open(path)
+	f, err := vault.OpenAudioReader(path)
 	if err != nil {
 		return nil, err
 	}
