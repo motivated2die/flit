@@ -39,24 +39,84 @@ func TestVaultUIPagesRender(t *testing.T) {
 		}
 	}()
 
-	render := func(name string) {
+	render := func(name string, wantHideSidebar bool) {
 		t.Helper()
 		f := a.frame()
+		if f.HideSidebar != wantHideSidebar {
+			t.Fatalf("%s: HideSidebar=%v, want %v", name, f.HideSidebar, wantHideSidebar)
+		}
 		if _, err := ui.RenderFrame(f, 960, 640, 1, "", nil); err != nil {
 			t.Fatalf("%s render failed: %v", name, err)
 		}
 	}
 
-	// Welcome Step 0 (Name + Import link), Step 1 (Recovery Key), Step 2 (Import passphrase).
+	assertHits := func(stepName string, mustHave, mustNotHave []string) {
+		t.Helper()
+		c, err := ui.LayoutFrame(a.frame(), 960, 2000, 1, "")
+		if err != nil {
+			t.Fatalf("%s layout: %v", stepName, err)
+		}
+		for _, id := range mustHave {
+			if _, ok := c.HitByID(id); !ok {
+				t.Errorf("%s: missing expected hit %q", stepName, id)
+			}
+		}
+		for _, id := range mustNotHave {
+			if _, ok := c.HitByID(id); ok {
+				t.Errorf("%s: unexpected hit %q", stepName, id)
+			}
+		}
+	}
+
+	// Welcome Step 1 (Name + Import), Step 2 (Recovery Key, unpersonalized & personalized),
+	// Step 3 (Language, AutoStart, Models — no GPU), Step Import.
 	a.vaultState = vaultSetupNew
 	a.page = pageWelcome
-	a.welcomeStep = 0
-	render("welcome-step0")
+	a.welcomeStep = welcomeStepName
+	a.cfg.FirstName = ""
+	a.cfg.LastName = ""
+	render("welcome-step0-name", true)
+	if !nodeHasField(a.welcomePage(), "welcome:name:first") || !nodeHasField(a.welcomePage(), "welcome:name:last") {
+		t.Error("Step 1 missing name text fields")
+	}
+	assertHits("welcome-step0-name",
+		[]string{"welcome:skip", "welcome:next", "welcome:import"},
+		[]string{"nav:home", "nav:settings", "welcome:lang:English", "welcome:autostart"},
+	)
 
-	a.welcomeStep = 1
-	render("welcome-step1")
+	a.welcomeStep = welcomeStepRecovery
+	a.setupKeySaved = false
+	render("welcome-step1-recovery-anon", true)
+	if !nodeHasText(a.welcomePage(), "Let's keep things safe") || nodeHasText(a.welcomePage(), "Let's keep things safe, ") {
+		t.Error("Step 2 heading should be unpersonalized when no first name was entered")
+	}
+	assertHits("welcome-step1-recovery-disabled",
+		[]string{"welcome:copykey", "welcome:savekey", "welcome:keysaved", "welcome:back"},
+		[]string{"nav:home", "welcome:step2next", "welcome:done"},
+	)
+	a.setupKeySaved = true
+	assertHits("welcome-step1-recovery-enabled",
+		[]string{"welcome:copykey", "welcome:savekey", "welcome:keysaved", "welcome:back", "welcome:step2next"},
+		[]string{"nav:home", "welcome:done"},
+	)
 
-	a.welcomeStep = 2
+	a.cfg.FirstName = "Alice"
+	render("welcome-step1-recovery-named", true)
+	if !nodeHasText(a.welcomePage(), "Let's keep things safe, Alice") {
+		t.Error("Step 2 heading missing personalized FirstName greeting")
+	}
+
+	a.welcomeStep = welcomeStepSetup
+	render("welcome-step2-setup", true)
+	if !nodeHasText(a.welcomePage(), "Almost done") {
+		t.Error("Step 3 heading missing 'Almost done'")
+	}
+	assertHits("welcome-step2-setup",
+		[]string{"welcome:lang:English", "welcome:autostart", "welcome:back", "welcome:done"},
+		[]string{"nav:home", "welcome:gpu:Off", "welcome:gpu:After", "welcome:gpu:Live & after"},
+	)
+
+	a.welcomeStep = welcomeStepImport
 	a.importZipPath = filepath.Join(t.TempDir(), "flit-backup-2026-11-28.zip")
 	a.importInfo = vault.ArchiveInfo{
 		Manifest: vault.ArchiveManifest{
@@ -65,18 +125,18 @@ func TestVaultUIPagesRender(t *testing.T) {
 			Sessions: 3,
 		},
 	}
-	render("welcome-step2-import")
+	render("welcome-step3-import", true)
 
 	// Unlock locked & missing data states.
 	a.vaultState = vaultLocked
 	a.page = pageUnlock
 	a.unlockErr = "Recovery key checksum mismatch"
-	render("unlock-locked")
+	render("unlock-locked", true)
 
 	a.vaultState = vaultMissingData
-	render("unlock-missing")
+	render("unlock-missing", true)
 
-	// Settings + Rotate Recovery Key modal.
+	// Settings + Home with sidebar visible after unlock.
 	p, err := vault.PrepareNew()
 	if err != nil {
 		t.Fatal(err)
@@ -88,11 +148,15 @@ func TestVaultUIPagesRender(t *testing.T) {
 	defer v.Close()
 	a.vault = v
 	a.vaultState = vaultUnlocked
+	a.cfg.SetupComplete = true
 	a.page = pageSettings
-	render("settings-encryption")
+	render("settings-encryption", false)
+
+	a.page = pageHome
+	render("home-unlocked", false)
 
 	a.openRotateRecoveryModal()
-	render("settings-rotate-modal")
+	render("settings-rotate-modal", false)
 }
 
 func TestFirstRunSetupFlowAndSecrets(t *testing.T) {
@@ -104,19 +168,48 @@ func TestFirstRunSetupFlowAndSecrets(t *testing.T) {
 		previews:  map[string]string{},
 	}
 	a.initVault()
-	if a.vaultState != vaultSetupNew || a.page != pageWelcome || a.welcomeStep != 0 {
+	if a.vaultState != vaultSetupNew || a.page != pageWelcome || a.welcomeStep != welcomeStepName {
 		t.Fatalf("unexpected initial state: state=%d page=%q step=%d", a.vaultState, a.page, a.welcomeStep)
 	}
+	if !a.frame().HideSidebar {
+		t.Fatal("expected HideSidebar=true on Step 1")
+	}
 
-	// Entering name during Step 0 must NOT write plaintext config.json before vault commit.
+	// Skipping Step 1 clears any partial name and keeps Step 2 unpersonalized.
+	a.setName("Temp", "Name")
+	c0, err := ui.LayoutFrame(a.frame(), 960, 1200, 1, "")
+	if err != nil {
+		t.Fatalf("layout step 1: %v", err)
+	}
+	if skipHit, ok := c0.HitByID("welcome:skip"); !ok {
+		t.Fatal("missing welcome:skip button")
+	} else {
+		skipHit.OnClick()
+	}
+	if a.welcomeStep != welcomeStepRecovery || a.cfg.First() != "" {
+		t.Fatalf("after skip: step=%d first=%q", a.welcomeStep, a.cfg.First())
+	}
+	if nodeHasText(a.welcomePage(), "Let's keep things safe, ") {
+		t.Fatal("Step 2 greeting should not include a name after Skip")
+	}
+
+	// Going back and entering name must NOT write plaintext config.json before vault commit.
+	a.welcomeStep = welcomeStepName
 	a.setName("Moritz", "SecretSurname")
 	if _, err := os.Stat(config.Path(dir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("config.json should not be written before vault setup finishes")
 	}
 
-	// Step 1: prepare recovery key.
+	// Step 2: prepare recovery key with personalized greeting.
 	if !a.ensurePendingVault() {
 		t.Fatalf("ensurePendingVault failed: %s", a.setupErr)
+	}
+	a.welcomeStep = welcomeStepRecovery
+	if !a.frame().HideSidebar {
+		t.Fatal("expected HideSidebar=true on Step 2")
+	}
+	if !nodeHasText(a.welcomePage(), "Let's keep things safe, Moritz") {
+		t.Fatal("Step 2 missing personalized heading with FirstName")
 	}
 	code := a.pendingVault.Code()
 	if !strings.HasPrefix(code, "FLIT-") {
@@ -126,8 +219,28 @@ func TestFirstRunSetupFlowAndSecrets(t *testing.T) {
 		t.Fatalf("ParseRecoveryCode(%q): %v", code, err)
 	}
 
-	// Finish setup -> commits vault, encrypts secrets, unlocks app.
+	// Advance Step 2 -> Step 3 ("Almost done"), still hiding sidebar.
 	a.setupKeySaved = true
+	c1, err := ui.LayoutFrame(a.frame(), 960, 1200, 1, "")
+	if err != nil {
+		t.Fatalf("layout step 2: %v", err)
+	}
+	if nextHit, ok := c1.HitByID("welcome:step2next"); !ok {
+		t.Fatal("missing welcome:step2next button")
+	} else {
+		nextHit.OnClick()
+	}
+	if a.welcomeStep != welcomeStepSetup {
+		t.Fatalf("after step2next: step=%d, want %d", a.welcomeStep, welcomeStepSetup)
+	}
+	if !a.frame().HideSidebar {
+		t.Fatal("expected HideSidebar=true on Step 3")
+	}
+	if _, err := os.Stat(config.Path(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("config.json should still not be written before Step 3 completes")
+	}
+
+	// Finish setup from Step 3 -> commits vault, encrypts secrets, unlocks app, reveals sidebar.
 	a.finishVaultSetup()
 	defer func() {
 		if a.migrateDone != nil {
@@ -143,6 +256,9 @@ func TestFirstRunSetupFlowAndSecrets(t *testing.T) {
 
 	if !a.vaultReady() || !a.cfg.SetupComplete || a.page != pageHome {
 		t.Fatalf("after finish: ready=%v setup=%v page=%q", a.vaultReady(), a.cfg.SetupComplete, a.page)
+	}
+	if a.frame().HideSidebar {
+		t.Fatal("expected HideSidebar=false after finishing onboarding")
 	}
 	if _, err := os.Stat(filepath.Join(dir, vault.VaultFile)); err != nil {
 		t.Fatalf("vault.json missing: %v", err)

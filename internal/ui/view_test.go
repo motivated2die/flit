@@ -401,3 +401,72 @@ func TestLiveNodesAnimate(t *testing.T) {
 		t.Fatal("a live node didn't ask for frames")
 	}
 }
+
+func TestFrameHideSidebarAndCenteredPrimitives(t *testing.T) {
+	c := ctx("", nil)
+	f := frame(VStack{
+		Gap:  12,
+		MaxW: 480,
+		Items: []Node{
+			StepIndicator{Total: 3, Active: 2},
+			Label{Text: "Welcome", Title: true, Center: true},
+			Para{Text: "Centered subtitle", Muted: true, Center: true},
+			HStack{Gap: 8, Center: true, Items: []Node{
+				Button{ID: "btn:a", Label: "Skip", OnClick: func() {}},
+				Button{ID: "btn:b", Label: "Continue", Primary: true, OnClick: func() {}},
+			}},
+		},
+	}, func(string) {})
+	f.HideSidebar = true
+	f.Layout(c, 900, 600)
+
+	// No sidebar navigation targets are present when HideSidebar is true.
+	for _, h := range c.Hits() {
+		if strings.HasPrefix(h.ID, "nav:") || h.ID == "status" || h.ID == "theme:toggle" {
+			t.Fatalf("unexpected sidebar hit %q while HideSidebar=true", h.ID)
+		}
+	}
+
+	// Both buttons in centered HStack sit symmetrically around the window horizontal centre (450).
+	ha, okA := c.HitByID("btn:a")
+	hb, okB := c.HitByID("btn:b")
+	if !okA || !okB {
+		t.Fatalf("missing centered buttons: a=%v b=%v", okA, okB)
+	}
+	mid := (ha.R.L + hb.R.R) / 2
+	if mid < 448 || mid > 452 {
+		t.Fatalf("buttons midpoint = %v, want centered around 450 (a=%+v b=%+v)", mid, ha.R, hb.R)
+	}
+
+	// StepIndicator draws steps 1, 2, 3 without drawing sidebar brand/status.
+	rec := &recorder{}
+	c.Paint(rec)
+	if rec.clips != 0 {
+		t.Fatalf("unbalanced clips: %d", rec.clips)
+	}
+	joined := strings.Join(rec.texts, "|")
+	for _, want := range []string{"1", "2", "3", "Welcome", "Centered subtitle", "Skip", "Continue"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("paint %q missing %q", joined, want)
+		}
+	}
+	if strings.Contains(joined, "Idle") {
+		t.Errorf("sidebar status leaked when HideSidebar=true: %q", joined)
+	}
+
+	// Verify full Direct2D software rasterization in both dark and light themes.
+	defer SetTheme(false)
+	for _, light := range []bool{false, true} {
+		SetTheme(light)
+		for active := 1; active <= 3; active++ {
+			f.Page = VStack{Gap: 12, MaxW: 480, Items: []Node{
+				StepIndicator{Total: 3, Active: active},
+				Label{Text: "Step heading", Title: true, Center: true},
+				Para{Text: "Step description", Muted: true, Center: true},
+			}}
+			if _, err := RenderFrame(f, 960, 640, 1, "", nil); err != nil {
+				t.Fatalf("RenderFrame(light=%v, active=%d): %v", light, active, err)
+			}
+		}
+	}
+}

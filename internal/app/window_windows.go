@@ -152,6 +152,9 @@ func (a *App) go_(page string) {
 // if open, returns from a meeting detail page to Meetings (or Home while
 // actively recording), and returns from any other page to Home.
 func (a *App) navigateBack() {
+	if !a.vaultReady() || a.page == pageWelcome || a.page == pageUnlock {
+		return
+	}
 	if a.uninstallAsk || a.copyMenuOpen {
 		a.closePopover()
 		return
@@ -209,10 +212,8 @@ func (a *App) frame() ui.Frame {
 			{ID: pageAudio, Label: "Audio", Glyph: ui.GlyphMic},
 			{ID: pageSettings, Label: "Settings", Glyph: ui.GlyphSettings},
 		}
-		if !a.cfg.SetupComplete {
-			nav = append([]ui.NavEntry{{ID: pageWelcome, Label: "Welcome", Glyph: ui.GlyphPower}}, nav...)
-		}
 	}
+	hideSidebar := !a.vaultReady() || a.page == pageWelcome || a.page == pageUnlock
 	selected := a.page
 	if id, ok := strings.CutPrefix(selected, pageSession); ok {
 		selected = pageRecordings
@@ -251,7 +252,7 @@ func (a *App) frame() ui.Frame {
 		id := a.rec.sess.Meta.ID
 		onStatus = func() { a.go_(pageSession + id) }
 	}
-	f := ui.Frame{Nav: nav, Selected: selected, OnNav: func(id string) {
+	f := ui.Frame{Nav: nav, Selected: selected, HideSidebar: hideSidebar, OnNav: func(id string) {
 		if a.vaultReady() {
 			a.go_(id)
 		}

@@ -19,6 +19,13 @@ import (
 
 const pageUnlock = "unlock"
 
+const (
+	welcomeStepName     = 0 // Step 1 of 3: Welcome to flit + Name + Import
+	welcomeStepRecovery = 1 // Step 2 of 3: Let's keep things safe[, FirstName] + Recovery key
+	welcomeStepSetup    = 2 // Step 3 of 3: Almost done + Language, AutoStart, Model downloads
+	welcomeStepImport   = 3 // Import from encrypted archive sub-view
+)
+
 // vaultState tracks whether flit's encrypted vault is unlocked or awaiting setup/recovery.
 // Zero value is vaultUnlocked so existing test fixtures remain unlocked by default.
 type vaultState uint8
@@ -57,10 +64,10 @@ func (a *App) initVault() {
 	case errors.Is(err, vault.ErrVaultNotFound):
 		if !a.cfg.SetupComplete {
 			a.vaultState = vaultSetupNew
-			a.welcomeStep = 0
+			a.welcomeStep = welcomeStepName
 		} else {
 			a.vaultState = vaultSetupUpgrade
-			a.welcomeStep = 1
+			a.welcomeStep = welcomeStepRecovery
 		}
 		a.page = pageWelcome
 	case errors.Is(err, vault.ErrVaultMissingWithData):
@@ -255,7 +262,7 @@ func (a *App) chooseImportArchive() {
 				a.importErr = ""
 				a.setupErr = ""
 				a.unlockErr = ""
-				a.welcomeStep = 2
+				a.welcomeStep = welcomeStepImport
 				a.page = pageWelcome
 			}
 			a.invalidate()
@@ -506,9 +513,11 @@ func friendlyVaultError(err error) string {
 
 func (a *App) welcomePage() ui.Node {
 	switch a.welcomeStep {
-	case 1:
+	case welcomeStepRecovery:
 		return a.welcomeRecoveryStep()
-	case 2:
+	case welcomeStepSetup:
+		return a.welcomeSetupStep()
+	case welcomeStepImport:
 		return a.welcomeImportStep()
 	default:
 		return a.welcomeIntroStep()
@@ -517,43 +526,72 @@ func (a *App) welcomePage() ui.Node {
 
 func (a *App) welcomeIntroStep() ui.Node {
 	items := []ui.Node{
-		ui.Title("Welcome to flit"),
-		ui.Para{Text: "flit waits in the tray. When a meeting app starts using your microphone, it offers to record the meeting, then transcribes your voice and the others' separately, on this PC. All meetings, notes and summaries stay encrypted on this computer.", Muted: true},
-		ui.Space(4),
-		ui.Card{Gap: 2, Items: []ui.Node{
-			ui.SettingRow{Label: "What's your name?", Detail: "Helps flit transcribe your name and spot your tasks", Control: a.nameFields("welcome:name")},
-			ui.Divider{},
-			ui.SettingRow{Label: "Your meetings are mostly in", Control: a.languageControl("welcome:lang")},
-			ui.Divider{},
-			ui.Toggle{ID: "welcome:autostart", Label: "Start with Windows", Detail: "Recommended: flit can only notice meetings while it runs", On: install.AutoStartEnabled(), OnChange: func(on bool) {
-				_ = install.SetAutoStart(on)
-				a.invalidate()
+		ui.Space(24),
+		ui.StepIndicator{Total: 3, Active: 1},
+		ui.Space(8),
+		ui.Label{Text: "Welcome to flit", Title: true, Center: true},
+		ui.Para{Text: "Tell us your name so flit can better recognize you in meetings and spot your tasks.", Muted: true, Center: true},
+		ui.Space(8),
+		ui.Card{Gap: 14, Pad: 20, Items: []ui.Node{
+			ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
+				ui.TextField{
+					ID:          "welcome:name:first",
+					Value:       a.cfg.FirstName,
+					Placeholder: "First name",
+					W:           200,
+					MaxLen:      40,
+					TabNext:     "welcome:name:last",
+					OnChange: func(t string) {
+						a.cfg.FirstName = t
+						a.invalidate()
+					},
+					OnCommit: func(t string) { a.setName(t, a.cfg.LastName) },
+				},
+				ui.TextField{
+					ID:          "welcome:name:last",
+					Value:       a.cfg.LastName,
+					Placeholder: "Last name",
+					W:           200,
+					MaxLen:      40,
+					TabPrev:     "welcome:name:first",
+					OnChange: func(t string) {
+						a.cfg.LastName = t
+						a.invalidate()
+					},
+					OnCommit: func(t string) { a.setName(a.cfg.FirstName, t) },
+				},
 			}},
-			ui.Divider{},
-			a.welcomeGPURow(),
+			ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
+				ui.Button{ID: "welcome:skip", Label: "Skip", Disabled: a.dialogBusy, OnClick: func() {
+					a.setName("", "")
+					if a.ensurePendingVault() {
+						a.welcomeStep = welcomeStepRecovery
+					}
+					a.invalidate()
+				}},
+				ui.Button{ID: "welcome:next", Label: "Continue", Glyph: ui.GlyphCheck, Primary: true, Disabled: a.dialogBusy, OnClick: func() {
+					a.setName(a.cfg.FirstName, a.cfg.LastName)
+					if a.ensurePendingVault() {
+						a.welcomeStep = welcomeStepRecovery
+					}
+					a.invalidate()
+				}},
+			}},
 		}},
-		ui.Space(4),
-		ui.Caption("Speech models"),
-		ui.Para{Text: "Downloaded once, all at the same time, and kept on this PC. You can finish setting up meanwhile.", Muted: true, Small: true},
-		ui.Group(a.modelCards(false)),
 	}
 	if a.setupErr != "" {
-		items = append(items, ui.Para{Text: a.setupErr, Small: true})
+		items = append(items, ui.Para{Text: a.setupErr, Small: true, Center: true})
 	}
 	items = append(items,
+		ui.Space(20),
+		ui.Divider{},
 		ui.Space(4),
-		ui.HStack{Gap: 12, Items: []ui.Node{
+		ui.Para{Text: "Already have a flit backup?", Muted: true, Small: true, Center: true},
+		ui.HStack{Center: true, Items: []ui.Node{
 			ui.Link{ID: "welcome:import", Glyph: ui.GlyphFolder, Label: "Import from archive…", OnClick: a.chooseImportArchive},
-			ui.Group(nil),
-			ui.Button{ID: "welcome:next", Label: "Continue", Glyph: ui.GlyphCheck, Primary: true, Disabled: a.dialogBusy, OnClick: func() {
-				if a.ensurePendingVault() {
-					a.welcomeStep = 1
-				}
-				a.invalidate()
-			}},
 		}},
 	)
-	return ui.VStack{Gap: 12, Items: items}
+	return ui.VStack{Gap: 12, MaxW: 520, Items: items}
 }
 
 func (a *App) welcomeRecoveryStep() ui.Node {
@@ -563,13 +601,14 @@ func (a *App) welcomeRecoveryStep() ui.Node {
 		code = a.pendingVault.Code()
 	}
 
-	title := "Save your recovery key"
-	intro := "Your recordings, transcripts, notes, summaries and voiceprints are encrypted on this PC. Save this recovery key somewhere safe — you need it to import a backup on another PC or recover your meetings after a Windows reset."
-	finishLabel := "Finish setup"
+	title := "Let's keep things safe"
+	if first := a.cfg.First(); first != "" {
+		title = "Let's keep things safe, " + first
+	}
+	intro := "Your recordings, transcripts, notes, summaries and voiceprints stay encrypted on this PC. Save this recovery key somewhere safe to import backups or recover after a Windows reset."
 	if a.vaultState == vaultSetupUpgrade {
 		title = "Encryption is ready"
 		intro = "flit now encrypts all meetings, transcripts, notes, summaries and voiceprints at rest. Save this recovery key somewhere safe before continuing — existing files will be encrypted in the background."
-		finishLabel = "Encrypt & continue"
 	}
 
 	copyLabel := "Copy"
@@ -584,14 +623,19 @@ func (a *App) welcomeRecoveryStep() ui.Node {
 		toggleDetail = "Saved to " + shortenPath(a.setupKeySavedPath)
 	}
 
-	items := []ui.Node{
-		ui.Title(title),
-		ui.Para{Text: intro, Muted: true},
+	var items []ui.Node
+	items = append(items, ui.Space(24))
+	if a.vaultState != vaultSetupUpgrade {
+		items = append(items, ui.StepIndicator{Total: 3, Active: 2}, ui.Space(8))
+	}
+	items = append(items,
+		ui.Label{Text: title, Title: true, Center: true},
+		ui.Para{Text: intro, Muted: true, Center: true},
 		ui.Space(4),
-		ui.Card{Gap: 12, Items: []ui.Node{
-			ui.Caption("Your personal recovery key"),
-			ui.Label{Text: code, Mono: true, Large: true},
-			ui.HStack{Gap: 8, Items: []ui.Node{
+		ui.Card{Gap: 12, Pad: 20, Items: []ui.Node{
+			ui.Para{Text: "YOUR PERSONAL RECOVERY KEY", Muted: true, Small: true, Center: true},
+			ui.Label{Text: code, Mono: true, Large: true, Center: true},
+			ui.HStack{Gap: 8, Center: true, Items: []ui.Node{
 				ui.Button{ID: "welcome:copykey", Label: copyLabel, Glyph: copyGlyph, OnClick: a.copySetupKey},
 				ui.Button{ID: "welcome:savekey", Label: "Save to file…", Glyph: ui.GlyphDocument, Disabled: a.dialogBusy, OnClick: a.saveSetupKeyToFile},
 			}},
@@ -601,29 +645,75 @@ func (a *App) welcomeRecoveryStep() ui.Node {
 				a.invalidate()
 			}},
 		}},
-	}
+	)
 	if a.setupErr != "" {
-		items = append(items, ui.Para{Text: a.setupErr, Small: true})
+		items = append(items, ui.Para{Text: a.setupErr, Small: true, Center: true})
 	}
 
-	var backNode ui.Node
+	var navButtons []ui.Node
 	if a.vaultState == vaultSetupNew {
-		backNode = ui.Button{ID: "welcome:back", Label: "Back", Glyph: ui.GlyphBack, OnClick: func() {
-			a.welcomeStep = 0
-			a.setupErr = ""
-			a.invalidate()
-		}}
+		navButtons = append(navButtons,
+			ui.Button{ID: "welcome:back", Label: "Back", Glyph: ui.GlyphBack, OnClick: func() {
+				a.welcomeStep = welcomeStepName
+				a.setupErr = ""
+				a.invalidate()
+			}},
+			ui.Button{ID: "welcome:step2next", Label: "Continue", Glyph: ui.GlyphCheck, Primary: true, Disabled: !a.setupKeySaved, OnClick: func() {
+				a.welcomeStep = welcomeStepSetup
+				a.setupErr = ""
+				a.invalidate()
+			}},
+		)
+	} else {
+		navButtons = append(navButtons,
+			ui.Button{ID: "welcome:done", Label: "Encrypt & continue", Glyph: ui.GlyphCheck, Primary: true, Disabled: !a.setupKeySaved, OnClick: a.finishVaultSetup},
+		)
 	}
-	var rightItems []ui.Node
-	if backNode != nil {
-		rightItems = append(rightItems, backNode)
+	items = append(items, ui.Space(4), ui.HStack{Gap: 10, Center: true, Items: navButtons})
+	return ui.VStack{Gap: 12, MaxW: 540, Items: items}
+}
+
+func (a *App) welcomeSetupStep() ui.Node {
+	doneLabel := "Get started"
+	if len(a.downloads) > 0 {
+		doneLabel = "Skip & open flit"
 	}
-	rightItems = append(rightItems,
-		ui.Group(nil),
-		ui.Button{ID: "welcome:done", Label: finishLabel, Glyph: ui.GlyphCheck, Primary: true, Disabled: !a.setupKeySaved, OnClick: a.finishVaultSetup},
+
+	items := []ui.Node{
+		ui.Space(24),
+		ui.StepIndicator{Total: 3, Active: 3},
+		ui.Space(8),
+		ui.Label{Text: "Almost done", Title: true, Center: true},
+		ui.Para{Text: "Review your default settings below. Speech models are already downloading in the background — you can skip ahead and open flit anytime.", Muted: true, Center: true},
+		ui.Space(4),
+		ui.Card{Gap: 2, Items: []ui.Node{
+			ui.SettingRow{Label: "Meeting language", Detail: "Transcripts are best when this is set before the meeting", Control: a.languageControl("welcome:lang")},
+			ui.Divider{},
+			ui.Toggle{ID: "welcome:autostart", Label: "Start with Windows", Detail: "Recommended: flit can only notice meetings while it runs", On: install.AutoStartEnabled(), OnChange: func(on bool) {
+				_ = install.SetAutoStart(on)
+				a.invalidate()
+			}},
+		}},
+		ui.Space(4),
+		ui.Label{Text: "Speech models", Strong: true, Center: true},
+		ui.Para{Text: "Downloaded once and kept on this PC. Any remaining downloads continue in the background after you launch.", Muted: true, Small: true, Center: true},
+		ui.Group(a.modelCards(false)),
+	}
+	if a.setupErr != "" {
+		items = append(items, ui.Para{Text: a.setupErr, Small: true, Center: true})
+	}
+	items = append(items,
+		ui.Space(4),
+		ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
+			ui.Button{ID: "welcome:back", Label: "Back", Glyph: ui.GlyphBack, OnClick: func() {
+				a.welcomeStep = welcomeStepRecovery
+				a.setupErr = ""
+				a.invalidate()
+			}},
+			ui.Button{ID: "welcome:done", Label: doneLabel, Glyph: ui.GlyphCheck, Primary: true, OnClick: a.finishVaultSetup},
+		}},
 	)
-	items = append(items, ui.Space(4), ui.HStack{Gap: 12, Items: rightItems})
-	return ui.VStack{Gap: 12, Items: items}
+	return ui.VStack{Gap: 12, MaxW: 580, Items: items}
 }
 
 func (a *App) welcomeImportStep() ui.Node {
@@ -639,8 +729,9 @@ func (a *App) welcomeImportStep() ui.Node {
 	}
 
 	items := []ui.Node{
-		ui.Title("Import from archive"),
-		ui.Para{Text: "Restore your encrypted meetings, notes, summaries, voiceprints and settings from an exported flit archive.", Muted: true},
+		ui.Space(24),
+		ui.Label{Text: "Import from archive", Title: true, Center: true},
+		ui.Para{Text: "Restore your encrypted meetings, notes, summaries, voiceprints and settings from an exported flit archive.", Muted: true, Center: true},
 		ui.Space(4),
 		ui.Card{Gap: 10, Items: []ui.Node{
 			ui.SettingRow{Label: fileLabel, Detail: metaDetail, Control: ui.Button{ID: "import:pick", Label: "Change file…", Disabled: a.dialogBusy || a.importBusy, OnClick: a.chooseImportArchive}},
@@ -652,7 +743,7 @@ func (a *App) welcomeImportStep() ui.Node {
 					ID:          "import:code",
 					Value:       a.importCode,
 					Placeholder: "FLIT-XXXX-XXXX-…",
-					W:           320,
+					W:           280,
 					MaxLen:      64,
 					Focus:       true,
 					OnChange: func(t string) {
@@ -669,37 +760,37 @@ func (a *App) welcomeImportStep() ui.Node {
 		}},
 	}
 	if a.importErr != "" {
-		items = append(items, ui.Para{Text: a.importErr, Small: true})
+		items = append(items, ui.Para{Text: a.importErr, Small: true, Center: true})
 	}
 	items = append(items,
 		ui.Space(4),
-		ui.HStack{Gap: 12, Items: []ui.Node{
+		ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
 			ui.Button{ID: "import:back", Label: "Back", Glyph: ui.GlyphBack, Disabled: a.importBusy, OnClick: func() {
-				a.welcomeStep = 0
+				a.welcomeStep = welcomeStepName
 				a.importErr = ""
 				if a.vaultState == vaultLocked || a.vaultState == vaultMissingData {
 					a.page = pageUnlock
 				}
 				a.invalidate()
 			}},
-			ui.Group(nil),
 			ui.Button{ID: "import:go", Label: goLabel, Glyph: ui.GlyphCheck, Primary: true, Disabled: a.importBusy || strings.TrimSpace(a.importCode) == "", OnClick: a.runImportArchive},
 		}},
 	)
-	return ui.VStack{Gap: 12, Items: items}
+	return ui.VStack{Gap: 12, MaxW: 540, Items: items}
 }
 
 // --- Unlock / Recovery Page -----------------------------------------------
 
 func (a *App) unlockPage() ui.Node {
 	if a.vaultState == vaultMissingData {
-		return ui.VStack{Gap: 12, Items: []ui.Node{
-			ui.Title("Recovery needed"),
-			ui.Para{Text: "Encrypted meetings were found in " + shortenPath(a.dataDir) + ", but the vault key file (vault.json) is missing. To protect your data, flit will not overwrite it.", Muted: true},
+		return ui.VStack{Gap: 12, MaxW: 540, Items: []ui.Node{
+			ui.Space(24),
+			ui.Label{Text: "Recovery needed", Title: true, Center: true},
+			ui.Para{Text: "Encrypted meetings were found in " + shortenPath(a.dataDir) + ", but the vault key file (vault.json) is missing. To protect your data, flit will not overwrite it.", Muted: true, Center: true},
 			ui.Space(4),
-			ui.Card{Gap: 10, Items: []ui.Node{
-				ui.Para{Text: "Restore from an encrypted archive (.zip) with your recovery key, or restore vault.json into the data folder and restart flit.", Muted: true},
-				ui.HStack{Gap: 8, Items: []ui.Node{
+			ui.Card{Gap: 12, Pad: 20, Items: []ui.Node{
+				ui.Para{Text: "Restore from an encrypted archive (.zip) with your recovery key, or restore vault.json into the data folder and restart flit.", Muted: true, Center: true},
+				ui.HStack{Gap: 8, Center: true, Items: []ui.Node{
 					ui.Button{ID: "unlock:import", Label: "Import from archive…", Glyph: ui.GlyphFolder, Primary: true, Disabled: a.dialogBusy, OnClick: a.chooseImportArchive},
 					ui.Button{ID: "unlock:data", Label: "Open data folder", Glyph: ui.GlyphFolder, OnClick: func() { openFolder(a.dataDir) }},
 				}},
@@ -708,8 +799,9 @@ func (a *App) unlockPage() ui.Node {
 	}
 
 	items := []ui.Node{
-		ui.Title("Unlock your meetings"),
-		ui.Para{Text: "Windows couldn't unlock your encrypted storage automatically (for example after a Windows reset or copying the data folder from another PC). Enter your FLIT- recovery key to restore access.", Muted: true},
+		ui.Space(24),
+		ui.Label{Text: "Unlock your meetings", Title: true, Center: true},
+		ui.Para{Text: "Windows couldn't unlock your encrypted storage automatically (for example after a Windows reset or copying the data folder from another PC). Enter your FLIT- recovery key to restore access.", Muted: true, Center: true},
 		ui.Space(4),
 		ui.Card{Gap: 10, Items: []ui.Node{
 			ui.SettingRow{
@@ -719,7 +811,7 @@ func (a *App) unlockPage() ui.Node {
 					ID:          "unlock:code",
 					Value:       a.unlockCode,
 					Placeholder: "FLIT-XXXX-XXXX-…",
-					W:           320,
+					W:           280,
 					MaxLen:      64,
 					Focus:       true,
 					OnChange: func(t string) {
@@ -736,17 +828,16 @@ func (a *App) unlockPage() ui.Node {
 		}},
 	}
 	if a.unlockErr != "" {
-		items = append(items, ui.Para{Text: a.unlockErr, Small: true})
+		items = append(items, ui.Para{Text: a.unlockErr, Small: true, Center: true})
 	}
 	items = append(items,
 		ui.Space(4),
-		ui.HStack{Gap: 12, Items: []ui.Node{
+		ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
 			ui.Link{ID: "unlock:import", Glyph: ui.GlyphFolder, Label: "Import from archive…", OnClick: a.chooseImportArchive},
-			ui.Group(nil),
 			ui.Button{ID: "unlock:go", Label: "Unlock", Glyph: ui.GlyphCheck, Primary: true, Disabled: strings.TrimSpace(a.unlockCode) == "", OnClick: a.runUnlockWithRecovery},
 		}},
 	)
-	return ui.VStack{Gap: 12, Items: items}
+	return ui.VStack{Gap: 12, MaxW: 540, Items: items}
 }
 
 // --- Settings → Encryption & backup ---------------------------------------

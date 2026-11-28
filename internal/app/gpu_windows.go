@@ -98,42 +98,6 @@ func gpuModeLabel(mode string) string {
 	return "Off"
 }
 
-// welcomeGPURow lets the user pick or adjust the hardware-recommended GPU
-// runtime on the Welcome screen before downloads complete.
-func (a *App) welcomeGPURow() ui.Node {
-	if !a.gpu.Ready {
-		reason := a.gpu.Reason
-		if reason == "" {
-			reason = "not available on this PC"
-		}
-		return ui.SettingRow{
-			Label:  "Graphics processor",
-			Detail: "Transcription runs on the processor (" + reason + ")",
-		}
-	}
-	rec := a.gpu.RecommendedTranscribeGPU()
-	detail := fmt.Sprintf("%s detected · recommended: %s", a.gpu.Summary(), gpuModeLabel(rec))
-	if a.wantVulkan() && !native.HasVulkan(a.dataDir) {
-		detail += " (downloads 18 MB once)"
-	}
-	modes := []string{config.GPUOff, config.GPUFinal, config.GPUBoth}
-	labels := []string{"Off", "After", "Live & after"}
-	cur := a.transcribeGPU()
-	sel := 0
-	for i, m := range modes {
-		if m == cur {
-			sel = i
-		}
-	}
-	return ui.SettingRow{
-		Label:  "Use the graphics processor",
-		Detail: detail,
-		Control: ui.Segmented{ID: "welcome:gpu", Options: labels, Selected: sel, OnSelect: func(i int) {
-			a.setTranscribeGPU(modes[i])
-		}},
-	}
-}
-
 // transcribeGPUSettings is Settings → Transcription's graphics-processor
 // control. When live transcription is on, it offers Off / After / Live &
 // after; when live transcription is off, it simplifies to Off / After.

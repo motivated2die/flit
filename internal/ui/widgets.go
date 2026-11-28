@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -81,12 +82,21 @@ func col(c interface{ RGBA() (r, g, b, a uint32) }) ColorF { return RGBA(c, 1) }
 // --- layout -------------------------------------------------------------
 
 // VStack stacks nodes vertically with Gap between them.
+// MaxW, when positive, caps the column width (in logical px) and centres it
+// horizontally within the available width.
 type VStack struct {
 	Gap   float32
+	MaxW  float32
 	Items []Node
 }
 
 func (s VStack) Layout(c *Ctx, x, y, w float32) float32 {
+	if s.MaxW > 0 {
+		if mw := c.Px(s.MaxW); mw < w {
+			x += float32(math.Round(float64((w - mw) / 2)))
+			w = mw
+		}
+	}
 	h := float32(0)
 	first := true
 	for _, it := range s.Items {
@@ -103,11 +113,12 @@ func (s VStack) Layout(c *Ctx, x, y, w float32) float32 {
 }
 
 // HStack places nodes side by side: Sized nodes at their width, the others
-// sharing what is left. Right aligns a row of only Sized nodes to the right.
+// sharing what is left. Right aligns or Center centres a row of only Sized nodes.
 type HStack struct {
-	Gap   float32
-	Items []Node
-	Right bool
+	Gap    float32
+	Items  []Node
+	Right  bool
+	Center bool
 }
 
 func (s HStack) Layout(c *Ctx, x, y, w float32) float32 {
@@ -135,8 +146,13 @@ func (s HStack) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 	cx := x
-	if s.Right && flex == 0 {
-		cx = x + rest
+	if flex == 0 {
+		switch {
+		case s.Right:
+			cx = x + rest
+		case s.Center:
+			cx = x + max(0, rest/2)
+		}
 	}
 	h := float32(0)
 	for i, it := range items {
@@ -219,8 +235,10 @@ type Label struct {
 	Muted  bool
 	Strong bool
 	Large  bool
+	Title  bool
 	Mono   bool
 	Right  bool
+	Center bool
 }
 
 func (l Label) font() Font {
@@ -231,6 +249,8 @@ func (l Label) font() Font {
 		return fontMono
 	}
 	switch {
+	case l.Title:
+		return fontTitle
 	case l.Large:
 		return fontLarge
 	case l.Strong:
@@ -244,7 +264,11 @@ func (l Label) Width(c *Ctx) float32 { return c.M.TextWidth(l.Text, c.F(l.font()
 func (l Label) Layout(c *Ctx, x, y, w float32) float32 {
 	f := c.F(l.font())
 	f.Right = l.Right
+	f.Center = l.Center
 	h := c.Px(f.Size/c.Scale*1.6 + 2)
+	if l.Title {
+		h = c.Px(34)
+	}
 	color := col(ColText)
 	if l.Muted {
 		color = col(ColMuted)
@@ -258,10 +282,11 @@ func (l Label) Layout(c *Ctx, x, y, w float32) float32 {
 
 // Para is wrapped text; Mono sets it small in a fixed-width face (logs).
 type Para struct {
-	Text  string
-	Muted bool
-	Small bool
-	Mono  bool
+	Text   string
+	Muted  bool
+	Small  bool
+	Mono   bool
+	Center bool
 }
 
 func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
@@ -273,6 +298,7 @@ func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
 		f = fontSmall
 	}
 	f = c.F(f)
+	f.Center = p.Center
 	h := c.M.ParagraphHeight(p.Text, f, w)
 	color := col(ColText)
 	if p.Muted {
@@ -282,6 +308,74 @@ func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
 	if c.Visible(r) {
 		c.Draw(func(cv Canvas) { cv.Paragraph(p.Text, r, f, color) })
 	}
+	return h
+}
+
+// StepIndicator draws numbered step circles centred horizontally, highlighted
+// progressively from left to right. Active is 1-based.
+type StepIndicator struct {
+	Total  int
+	Active int
+}
+
+func (s StepIndicator) Layout(c *Ctx, x, y, w float32) float32 {
+	if s.Total <= 0 {
+		return 0
+	}
+	const (
+		stepDiam = 26
+		stepGap  = 32
+		stepRowH = 34
+	)
+	d := c.Px(stepDiam)
+	rad := d / 2
+	gap := c.Px(stepGap)
+	h := c.Px(stepRowH)
+	totalW := float32(s.Total)*d + float32(max(0, s.Total-1))*gap
+	startX := x + (w-totalW)/2
+	cy := y + h/2
+
+	rowR := RectF{x, y, x + w, y + h}
+	if !c.Visible(rowR) {
+		return h
+	}
+
+	numFont := c.F(Font{Family: uiFont, Size: 11.5, Weight: 600, Center: true})
+	edge := max(1, c.Px(1.25))
+	lineInset := c.Px(4)
+	lineT := max(1, c.Px(1.5))
+
+	c.Draw(func(cv Canvas) {
+		for i := 1; i < s.Total; i++ {
+			leftEdge := startX + float32(i)*d + float32(i-1)*gap + lineInset
+			rightEdge := startX + float32(i)*(d+gap) - lineInset
+			if rightEdge <= leftEdge {
+				continue
+			}
+			lineCol := col(ColDivider)
+			if i < s.Active {
+				lineCol = RGBA(ColText, 0.45)
+			}
+			cv.RoundRect(RectF{leftEdge, cy - lineT/2, rightEdge, cy + lineT/2}, lineT/2, lineCol)
+		}
+		for i := 1; i <= s.Total; i++ {
+			cx := startX + float32(i-1)*(d+gap) + rad
+			numR := RectF{cx - rad, cy - rad, cx + rad, cy + rad}
+			switch {
+			case i == s.Active:
+				cv.Circle(cx, cy, rad, col(ColText))
+				cv.Text(strconv.Itoa(i), numR, numFont, col(ColInk))
+			case i < s.Active:
+				cv.Circle(cx, cy, rad, RGBA(ColText, 0.45))
+				cv.Circle(cx, cy, rad-edge, col(ColControlHi))
+				cv.Text(strconv.Itoa(i), numR, numFont, col(ColText))
+			default:
+				cv.Circle(cx, cy, rad, col(ColEdge))
+				cv.Circle(cx, cy, rad-edge, col(ColBase))
+				cv.Text(strconv.Itoa(i), numR, numFont, col(ColFaint))
+			}
+		}
+	})
 	return h
 }
 

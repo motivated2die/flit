@@ -22,6 +22,9 @@ type Frame struct {
 	OnNav    func(id string)
 	Page     Node
 	PageID   string // keeps each page's scroll position apart
+	// HideSidebar omits the sidebar and centres the page column across the
+	// entire window width (used during initial setup and vault unlock).
+	HideSidebar bool
 
 	// Dock floats in a pill at the bottom of the page area, the page
 	// column's width, over a fade of the page (a recording's player); it
@@ -104,34 +107,37 @@ func FrameScrollID(page string) string { return "page:" + page }
 
 // Layout fills a w×h client area.
 func (f Frame) Layout(c *Ctx, w, h float32) {
-	side := c.Px(sidebarW)
-	c.Draw(func(cv Canvas) {
-		cv.RoundRect(RectF{0, 0, side, h}, 0, col(ColSidebar))
-		cv.RoundRect(RectF{side - max(1, c.Px(1)), 0, side, h}, 0, col(ColDivider))
-	})
-	if f.Live {
-		// The recording dot's glow emanates from the dot itself, clipped to the sidebar.
-		dotCX, dotCY := f.liveDotCenter(c, h)
-		pulse := float32(Pulse(time.Duration(c.Now.UnixNano()), notchPulse))
-		c.PushClip(RectF{0, 0, side - max(1, c.Px(1)), h})
-		c.Glow(dotCX, dotCY, liveGlow, ColLive, 0.75+0.25*pulse)
-		if !f.LiveAt.IsZero() {
-			t := float64(c.Now.Sub(f.LiveAt)) / float64(liveRippleDur)
-			if t >= 0 && t < 1 {
-				c.Animating = true
-				c.AnimatingFast = true
-				rad := c.Px(6) + c.Px(liveRippleR-6)*float32(EaseOut(t))
-				alpha := float32(math.Pow(1-t, 1.7))
-				c.SoftRipple(dotCX, dotCY, rad, ColLive, alpha)
+	var side float32
+	if !f.HideSidebar {
+		side = c.Px(sidebarW)
+		c.Draw(func(cv Canvas) {
+			cv.RoundRect(RectF{0, 0, side, h}, 0, col(ColSidebar))
+			cv.RoundRect(RectF{side - max(1, c.Px(1)), 0, side, h}, 0, col(ColDivider))
+		})
+		if f.Live {
+			// The recording dot's glow emanates from the dot itself, clipped to the sidebar.
+			dotCX, dotCY := f.liveDotCenter(c, h)
+			pulse := float32(Pulse(time.Duration(c.Now.UnixNano()), notchPulse))
+			c.PushClip(RectF{0, 0, side - max(1, c.Px(1)), h})
+			c.Glow(dotCX, dotCY, liveGlow, ColLive, 0.75+0.25*pulse)
+			if !f.LiveAt.IsZero() {
+				t := float64(c.Now.Sub(f.LiveAt)) / float64(liveRippleDur)
+				if t >= 0 && t < 1 {
+					c.Animating = true
+					c.AnimatingFast = true
+					rad := c.Px(6) + c.Px(liveRippleR-6)*float32(EaseOut(t))
+					alpha := float32(math.Pow(1-t, 1.7))
+					c.SoftRipple(dotCX, dotCY, rad, ColLive, alpha)
+				}
 			}
+			c.PopClip()
 		}
-		c.PopClip()
+		f.brand(c, side)
+		f.nav(c, side)
+		f.status(c, side, h)
+		f.debug(c, side, h)
+		f.update(c, h)
 	}
-	f.brand(c, side)
-	f.nav(c, side)
-	f.status(c, side, h)
-	f.debug(c, side, h)
-	f.update(c, h)
 	f.page(c, side, w, h)
 	if f.Modal != nil {
 		f.modal(c, w, h)
