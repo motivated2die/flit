@@ -114,11 +114,12 @@ type App struct {
 	storage    int64  // bytes in the sessions folder
 	confirm    string // a destructive button waiting for its second click
 	usage      usage  // what Settings' cleanup would free
-	// The uninstall popover: open, deleting the data too, and how much
-	// the data folder holds (counted when it opens).
+	// The uninstall popover: open, what to delete, and how much the data and
+	// model/runtime folders hold (counted when it opens).
 	uninstallAsk  bool
-	uninstallWipe bool
+	uninstallMode uninstallMode
 	dataSize      int64
+	modelsSize    int64
 	// The transcript search on a recording's page: the words, which
 	// result is shown, and whether to scroll to it on the next build.
 	tsQuery string
@@ -552,8 +553,23 @@ func providerName(id string) string {
 	return "meeting"
 }
 
+type uninstallMode uint8
+
+const (
+	uninstallKeep uninstallMode = iota
+	uninstallPersonalOnly
+	uninstallAll
+)
+
+var preservedRuntimeDirs = map[string]bool{
+	"models":         true,
+	"llm":            true,
+	"speaker-engine": true,
+	"engine":         true,
+}
+
 func runUninstall(args []string) int {
-	confirmed, wipe := uninstallArgs(args)
+	confirmed, mode := uninstallArgs(args)
 	// Not in a folder about to go (who started it chose the directory).
 	_ = os.Chdir(os.TempDir())
 	dataDir := config.Dir()
@@ -573,18 +589,23 @@ func runUninstall(args []string) int {
 		logx.Printf("uninstall: flit didn't quit in time")
 	}
 	install.Unregister()
-	if wipe && !removableDataDir(dataDir) {
+	if mode != uninstallKeep && !removableDataDir(dataDir) {
 		logx.Printf("uninstall: not deleting %s: not flit's data folder", dataDir)
-		wipe = false
+		mode = uninstallKeep
 	}
-	if wipe {
+	switch mode {
+	case uninstallAll:
 		logx.Printf("uninstalled; deleting the data folder")
 		closeLog() // the log is in it
 		logOpen = false
-	} else {
+	case uninstallPersonalOnly:
+		logx.Printf("uninstalled; deleting personal data, keeping models and runtimes")
+		closeLog() // the log is in it
+		logOpen = false
+	default:
 		logx.Printf("uninstalled")
 	}
-	if err := removeFiles(dataDir, wipe); err != nil && logOpen {
+	if err := removeFiles(dataDir, mode); err != nil && logOpen {
 		logx.Printf("removing the program folder: %v", err)
 	}
 	return 0
@@ -592,25 +613,38 @@ func runUninstall(args []string) int {
 
 // removeFiles removes flit's files: first whatever still runs from the
 // install folder (flit stuck quitting, an engine worker left over holding
-// the models open) is stopped; with wipe, the data folder is deleted now,
-// trying again while a file is still held; the install folder, with the
-// running uninstaller in it, goes once this process has exited, and with
-// it what is left of the data folder.
-func removeFiles(dataDir string, wipe bool) error {
+// the models open) is stopped; with uninstallAll, the whole data folder goes;
+// with uninstallPersonalOnly, personal files and sessions go while models and
+// runtimes stay; with uninstallKeep, only unpacked runtime DLLs are removed.
+func removeFiles(dataDir string, mode uninstallMode) error {
 	install.StopOthers()
 	dirs := []string{install.Dir()}
-	switch {
-	case wipe:
+	switch mode {
+	case uninstallAll:
 		if err := install.RemoveAll(dataDir, 10*time.Second); err != nil {
 			dirs = append(dirs, dataDir)
 		}
-	case removableDataDir(dataDir):
-		// Kept: recordings, transcripts, settings, known people and the
-		// downloaded models. The engine's DLLs, unpacked from the exe or
-		// extracted for runtime use, go with the program.
-		for _, dir := range []string{filepath.Join(dataDir, "engine"), speakerid.RuntimeRoot(dataDir)} {
-			if err := install.RemoveAll(dir, 5*time.Second); err != nil {
-				dirs = append(dirs, dir)
+	case uninstallPersonalOnly:
+		if entries, err := os.ReadDir(dataDir); err == nil {
+			for _, e := range entries {
+				if preservedRuntimeDirs[strings.ToLower(e.Name())] {
+					continue
+				}
+				p := filepath.Join(dataDir, e.Name())
+				if err := install.RemoveAll(p, 10*time.Second); err != nil {
+					dirs = append(dirs, p)
+				}
+			}
+		}
+	default:
+		if removableDataDir(dataDir) {
+			// Kept: recordings, transcripts, settings, known people and the
+			// downloaded models. The engine's DLLs, unpacked from the exe or
+			// extracted for runtime use, go with the program.
+			for _, dir := range []string{filepath.Join(dataDir, "engine"), speakerid.RuntimeRoot(dataDir)} {
+				if err := install.RemoveAll(dir, 5*time.Second); err != nil {
+					dirs = append(dirs, dir)
+				}
 			}
 		}
 	}
@@ -619,20 +653,25 @@ func removeFiles(dataDir string, wipe bool) error {
 
 // The uninstaller's flags after --uninstall.
 const (
-	uninstallConfirmed = "--confirmed"   // asked in flit's window already
-	uninstallWipe      = "--delete-data" // remove the data folder too
+	uninstallConfirmed = "--confirmed"            // asked in flit's window already
+	uninstallPersonal  = "--delete-personal-data" // remove personal data, keep models and runtimes
+	uninstallWipe      = "--delete-data"          // remove the data folder too
 )
 
-func uninstallArgs(args []string) (confirmed, wipe bool) {
+func uninstallArgs(args []string) (confirmed bool, mode uninstallMode) {
 	for _, a := range args {
 		switch a {
 		case uninstallConfirmed:
 			confirmed = true
+		case uninstallPersonal:
+			if mode == uninstallKeep {
+				mode = uninstallPersonalOnly
+			}
 		case uninstallWipe:
-			wipe = true
+			mode = uninstallAll
 		}
 	}
-	return confirmed, wipe
+	return confirmed, mode
 }
 
 // removableDataDir reports whether dir looks like flit's data folder and

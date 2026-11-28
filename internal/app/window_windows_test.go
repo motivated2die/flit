@@ -876,8 +876,15 @@ func TestUninstallPopover(t *testing.T) {
 		t.Fatal("data folder not measured")
 	}
 	dir := os.Getenv("FLIT_RENDER_DIR")
-	for _, wipe := range []bool{false, true} {
-		a.uninstallWipe = wipe
+	for _, tc := range []struct {
+		mode uninstallMode
+		name string
+	}{
+		{uninstallKeep, "window-uninstall-keep.png"},
+		{uninstallPersonalOnly, "window-uninstall-personal.png"},
+		{uninstallAll, "window-uninstall-delete.png"},
+	} {
+		a.uninstallMode = tc.mode
 		f := a.frame()
 		if f.Modal == nil {
 			t.Fatal("no popover")
@@ -887,11 +894,7 @@ func TestUninstallPopover(t *testing.T) {
 			t.Fatal(err)
 		}
 		if dir != "" {
-			name := "window-uninstall-keep.png"
-			if wipe {
-				name = "window-uninstall-delete.png"
-			}
-			fh, _ := os.Create(filepath.Join(dir, name))
+			fh, _ := os.Create(filepath.Join(dir, tc.name))
 			png.Encode(fh, img)
 			fh.Close()
 		}
@@ -909,11 +912,14 @@ func TestUninstallPopover(t *testing.T) {
 }
 
 func TestUninstallArgs(t *testing.T) {
-	if c, w := uninstallArgs(nil); c || w {
+	if c, m := uninstallArgs(nil); c || m != uninstallKeep {
 		t.Fatal("from Installed apps: ask, and keep the data")
 	}
-	if c, w := uninstallArgs([]string{"--confirmed", "--delete-data"}); !c || !w {
-		t.Fatal("flags not read")
+	if c, m := uninstallArgs([]string{"--confirmed", "--delete-personal-data"}); !c || m != uninstallPersonalOnly {
+		t.Fatalf("personal flags not read: c=%v m=%d", c, m)
+	}
+	if c, m := uninstallArgs([]string{"--confirmed", "--delete-data"}); !c || m != uninstallAll {
+		t.Fatalf("wipe flags not read: c=%v m=%d", c, m)
 	}
 }
 
