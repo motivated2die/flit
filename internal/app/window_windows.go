@@ -274,6 +274,9 @@ func (a *App) frame() ui.Frame {
 	} else if a.rotateModal && a.page == pageSettings {
 		f.Modal = a.rotateRecoveryPopover()
 	}
+	if a.page == pageWelcome && a.welcomeStep == welcomeStepName {
+		f.Footer = a.welcomeIntroFooter()
+	}
 	// A recording's player is docked at the bottom, always in reach.
 	if id, ok := strings.CutPrefix(a.page, pageSession); ok {
 		if s := a.sessionByID(id); s != nil && a.hasAudio(s) && !a.isRecording(s) { // nothing to play while it records

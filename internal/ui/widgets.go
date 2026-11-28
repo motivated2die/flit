@@ -890,6 +890,75 @@ func (s StepSlider) Layout(c *Ctx, x, y, w float32) float32 {
 	return h
 }
 
+const (
+	themeSwitchW = 48
+	themeSwitchH = 24
+)
+
+// drawThemeSwitch renders the pill sun/moon switch inside r (used by both the
+// sidebar toggle and ThemeSwitch so their visuals stay identical).
+func drawThemeSwitch(cv Canvas, c *Ctx, r RectF, light, hover bool) {
+	rad := r.H() / 2
+	edge := max(1, c.Px(1))
+	trackCol := col(ColControl)
+	if hover {
+		trackCol = col(ColControlHi)
+	}
+	cv.RoundRect(r, rad, col(ColEdge))
+	cv.RoundRect(r.Inset(edge), rad-edge, trackCol)
+
+	// Active side pill knob (left = sun / light, right = moon / dark).
+	pad := c.Px(2)
+	halfW := (r.W() - 2*pad) / 2
+	knob := RectF{r.L + pad, r.T + pad, r.L + pad + halfW, r.B - pad}
+	if !light {
+		knob = RectF{r.R - pad - halfW, r.T + pad, r.R - pad, r.B - pad}
+	}
+	cv.RoundRect(knob, knob.H()/2, col(ColCard))
+
+	sunBox := RectF{r.L + pad, r.T + pad, r.L + pad + halfW, r.B - pad}
+	moonBox := RectF{r.R - pad - halfW, r.T + pad, r.R - pad, r.B - pad}
+	iconSz := c.Px(13)
+	sunCol, moonCol := col(ColFaint), col(ColText)
+	if light {
+		sunCol, moonCol = col(ColText), col(ColFaint)
+	}
+	DrawIcon(cv, GlyphSun, sunBox, iconSz, sunCol)
+	DrawIcon(cv, GlyphMoon, moonBox, iconSz, moonCol)
+}
+
+// ThemeSwitch is the sun/moon pill switch matching the sidebar's theme toggle.
+// When ID is empty it defaults to "theme:toggle" so Window.CaptureThemeRipple
+// originates its circular ripple from this switch.
+type ThemeSwitch struct {
+	ID       string
+	Light    bool
+	OnToggle func()
+}
+
+func (t ThemeSwitch) Width(c *Ctx) float32 { return c.Px(themeSwitchW) }
+
+func (t ThemeSwitch) Layout(c *Ctx, x, y, w float32) float32 {
+	h := c.Px(34)
+	tw, th := min(w, c.Px(themeSwitchW)), c.Px(themeSwitchH)
+	cy := y + h/2
+	r := RectF{x, cy - th/2, x + tw, cy + th/2}
+	if !c.Visible(r) {
+		return h
+	}
+	id := t.ID
+	if id == "" {
+		id = "theme:toggle"
+	}
+	hover := c.Hover == id
+	light := t.Light
+	c.Draw(func(cv Canvas) { drawThemeSwitch(cv, c, r, light, hover) })
+	if t.OnToggle != nil {
+		c.Click(id, r, t.OnToggle)
+	}
+	return h
+}
+
 // ListRow is a clickable line in a list: a glyph (or a live red dot), a
 // title with a muted detail under it, and text on the right.
 type ListRow struct {

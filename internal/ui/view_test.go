@@ -454,7 +454,44 @@ func TestFrameHideSidebarAndCenteredPrimitives(t *testing.T) {
 		t.Errorf("sidebar status leaked when HideSidebar=true: %q", joined)
 	}
 
-	// Verify full Direct2D software rasterization in both dark and light themes.
+	// Verify full Direct2D software rasterization in both dark and light themes,
+	// plus Frame.Footer bottom pinning and ThemeSwitch toggling.
+	var toggled bool
+	sw := ThemeSwitch{OnToggle: func() { toggled = true }}
+	cs := ctx("", nil)
+	sw.Layout(cs, 0, 0, 100)
+	if sh, ok := cs.HitByID("theme:toggle"); !ok {
+		t.Fatal("ThemeSwitch missing default theme:toggle hit")
+	} else {
+		sh.OnClick()
+	}
+	if !toggled {
+		t.Fatal("ThemeSwitch OnToggle did not fire")
+	}
+
+	footerFrame := frame(VStack{Gap: 12, MaxW: 480, Items: []Node{
+		Label{Text: "Short page", Title: true, Center: true},
+	}}, nil)
+	footerFrame.HideSidebar = true
+	footerFrame.PageID = "footer"
+	footerFrame.Footer = HStack{Center: true, Items: []Node{
+		Link{ID: "footer:link", Label: "Footer action", OnClick: func() {}},
+	}}
+	cf := ctx("", nil)
+	footerFrame.Layout(cf, 900, 640)
+	if sa, _ := cf.ScrollArea(FrameScrollID("footer")); sa.Max != 0 {
+		t.Fatalf("short page with footer should not scroll: Max=%v", sa.Max)
+	}
+	if fl, ok := cf.HitByID("footer:link"); !ok || fl.R.T < 560 || fl.R.B > 630 {
+		t.Fatalf("footer not pinned near bottom of 640px frame: %+v ok=%v", fl.R, ok)
+	}
+	// On a short viewport (120px), footer sits below content and scrolls cleanly.
+	cfShort := ctx("", nil)
+	footerFrame.Layout(cfShort, 900, 120)
+	if sa, _ := cfShort.ScrollArea(FrameScrollID("footer")); sa.Max <= 0 {
+		t.Fatalf("expected scrollable Max>0 on 120px viewport with footer, got %v", sa.Max)
+	}
+
 	defer SetTheme(false)
 	for _, light := range []bool{false, true} {
 		SetTheme(light)
@@ -463,6 +500,7 @@ func TestFrameHideSidebarAndCenteredPrimitives(t *testing.T) {
 				StepIndicator{Total: 3, Active: active},
 				Label{Text: "Step heading", Title: true, Center: true},
 				Para{Text: "Step description", Muted: true, Center: true},
+				ThemeSwitch{Light: light, OnToggle: func() {}},
 			}}
 			if _, err := RenderFrame(f, 960, 640, 1, "", nil); err != nil {
 				t.Fatalf("RenderFrame(light=%v, active=%d): %v", light, active, err)

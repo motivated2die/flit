@@ -68,8 +68,8 @@ func TestVaultUIPagesRender(t *testing.T) {
 		}
 	}
 
-	// Welcome Step 1 (Name + Import), Step 2 (Recovery Key, unpersonalized & personalized),
-	// Step 3 (Language, AutoStart, Models — no GPU), Step Import.
+	// Welcome Step 1 (Name + bottom Import footer), Step 2 (Recovery Key, unpersonalized & personalized),
+	// Step 3 (Language, AutoStart, ThemeSwitch, top buttons, Models — no GPU), Step Import.
 	a.vaultState = vaultSetupNew
 	a.page = pageWelcome
 	a.welcomeStep = welcomeStepName
@@ -78,6 +78,20 @@ func TestVaultUIPagesRender(t *testing.T) {
 	render("welcome-step0-name", true)
 	if !nodeHasField(a.welcomePage(), "welcome:name:first") || !nodeHasField(a.welcomePage(), "welcome:name:last") {
 		t.Error("Step 1 missing name text fields")
+	}
+	if nodeHasText(a.welcomePage(), "Already have a flit backup?") {
+		t.Error("Step 1 should not show 'Already have a flit backup?' prompt")
+	}
+	fStep1 := a.frame()
+	if fStep1.Footer == nil {
+		t.Fatal("Step 1 missing Frame.Footer for Import from archive link")
+	}
+	cStep1, err := ui.LayoutFrame(fStep1, 960, 640, 1, "")
+	if err != nil {
+		t.Fatalf("Step 1 640px layout: %v", err)
+	}
+	if impHit, ok := cStep1.HitByID("welcome:import"); !ok || impHit.R.B < 580 || impHit.R.B > 640 {
+		t.Fatalf("welcome:import footer not pinned near bottom of 640px frame: %+v ok=%v", impHit.R, ok)
 	}
 	assertHits("welcome-step0-name",
 		[]string{"welcome:skip", "welcome:next", "welcome:import"},
@@ -111,10 +125,48 @@ func TestVaultUIPagesRender(t *testing.T) {
 	if !nodeHasText(a.welcomePage(), "Almost done") {
 		t.Error("Step 3 heading missing 'Almost done'")
 	}
+	// Verify "Downloaded once" uses regular body font sizing (not Small) and buttons sit above Speech models.
+	if st3, ok := a.welcomePage().(ui.VStack); !ok {
+		t.Fatal("Step 3 root is not ui.VStack")
+	} else {
+		var foundPara, smallPara bool
+		doneIdx, modelsIdx := -1, -1
+		for i, it := range st3.Items {
+			if p, ok := it.(ui.Para); ok && strings.Contains(p.Text, "Downloaded once") {
+				foundPara = true
+				smallPara = p.Small
+			}
+			if h, ok := it.(ui.HStack); ok && findButton(h.Items, "welcome:done") != nil {
+				doneIdx = i
+			}
+			if l, ok := it.(ui.Label); ok && l.Text == "Speech models" {
+				modelsIdx = i
+			}
+		}
+		if !foundPara || smallPara {
+			t.Errorf("Step 3 'Downloaded once' paragraph found=%v small=%v, want found=true small=false", foundPara, smallPara)
+		}
+		if doneIdx < 0 || modelsIdx < 0 || doneIdx >= modelsIdx {
+			t.Errorf("Step 3 buttons should appear above Speech models: doneIdx=%d modelsIdx=%d", doneIdx, modelsIdx)
+		}
+	}
 	assertHits("welcome-step2-setup",
-		[]string{"welcome:lang:English", "welcome:autostart", "welcome:back", "welcome:done"},
+		[]string{"welcome:lang:English", "welcome:autostart", "theme:toggle", "welcome:back", "welcome:done"},
 		[]string{"nav:home", "welcome:gpu:Off", "welcome:gpu:After", "welcome:gpu:Live & after"},
 	)
+	// Clicking theme:toggle in Step 3 flips LightTheme, then restore dark theme.
+	cStep3, err := ui.LayoutFrame(a.frame(), 960, 2000, 1, "")
+	if err != nil {
+		t.Fatalf("Step 3 layout: %v", err)
+	}
+	togHit, _ := cStep3.HitByID("theme:toggle")
+	prevLight := a.cfg.LightTheme
+	togHit.OnClick()
+	if a.cfg.LightTheme == prevLight {
+		t.Error("Step 3 theme:toggle did not flip LightTheme")
+	}
+	a.cfg.LightTheme = prevLight
+	ui.SetTheme(prevLight)
 
 	a.welcomeStep = welcomeStepImport
 	a.importZipPath = filepath.Join(t.TempDir(), "flit-backup-2026-11-28.zip")

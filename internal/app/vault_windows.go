@@ -561,37 +561,37 @@ func (a *App) welcomeIntroStep() ui.Node {
 					OnCommit: func(t string) { a.setName(a.cfg.FirstName, t) },
 				},
 			}},
-			ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
-				ui.Button{ID: "welcome:skip", Label: "Skip", Disabled: a.dialogBusy, OnClick: func() {
-					a.setName("", "")
-					if a.ensurePendingVault() {
-						a.welcomeStep = welcomeStepRecovery
-					}
-					a.invalidate()
-				}},
-				ui.Button{ID: "welcome:next", Label: "Continue", Glyph: ui.GlyphCheck, Primary: true, Disabled: a.dialogBusy, OnClick: func() {
-					a.setName(a.cfg.FirstName, a.cfg.LastName)
-					if a.ensurePendingVault() {
-						a.welcomeStep = welcomeStepRecovery
-					}
-					a.invalidate()
-				}},
-			}},
 		}},
 	}
 	if a.setupErr != "" {
 		items = append(items, ui.Para{Text: a.setupErr, Small: true, Center: true})
 	}
 	items = append(items,
-		ui.Space(20),
-		ui.Divider{},
 		ui.Space(4),
-		ui.Para{Text: "Already have a flit backup?", Muted: true, Small: true, Center: true},
-		ui.HStack{Center: true, Items: []ui.Node{
-			ui.Link{ID: "welcome:import", Glyph: ui.GlyphFolder, Label: "Import from archive…", OnClick: a.chooseImportArchive},
+		ui.HStack{Gap: 10, Center: true, Items: []ui.Node{
+			ui.Button{ID: "welcome:skip", Label: "Skip", Disabled: a.dialogBusy, OnClick: func() {
+				a.setName("", "")
+				if a.ensurePendingVault() {
+					a.welcomeStep = welcomeStepRecovery
+				}
+				a.invalidate()
+			}},
+			ui.Button{ID: "welcome:next", Label: "Continue", Glyph: ui.GlyphCheck, Primary: true, Disabled: a.dialogBusy, OnClick: func() {
+				a.setName(a.cfg.FirstName, a.cfg.LastName)
+				if a.ensurePendingVault() {
+					a.welcomeStep = welcomeStepRecovery
+				}
+				a.invalidate()
+			}},
 		}},
 	)
 	return ui.VStack{Gap: 12, MaxW: 520, Items: items}
+}
+
+func (a *App) welcomeIntroFooter() ui.Node {
+	return ui.HStack{Center: true, Items: []ui.Node{
+		ui.Link{ID: "welcome:import", Glyph: ui.GlyphFolder, Label: "Import from archive…", OnClick: a.chooseImportArchive},
+	}}
 }
 
 func (a *App) welcomeRecoveryStep() ui.Node {
@@ -693,11 +693,9 @@ func (a *App) welcomeSetupStep() ui.Node {
 				_ = install.SetAutoStart(on)
 				a.invalidate()
 			}},
+			ui.Divider{},
+			ui.SettingRow{Label: "Appearance", Detail: "Switch between dark and light theme", Control: ui.ThemeSwitch{ID: "theme:toggle", Light: a.cfg.LightTheme, OnToggle: a.toggleTheme}},
 		}},
-		ui.Space(4),
-		ui.Label{Text: "Speech models", Strong: true, Center: true},
-		ui.Para{Text: "Downloaded once and kept on this PC. Any remaining downloads continue in the background after you launch.", Muted: true, Small: true, Center: true},
-		ui.Group(a.modelCards(false)),
 	}
 	if a.setupErr != "" {
 		items = append(items, ui.Para{Text: a.setupErr, Small: true, Center: true})
@@ -712,6 +710,12 @@ func (a *App) welcomeSetupStep() ui.Node {
 			}},
 			ui.Button{ID: "welcome:done", Label: doneLabel, Glyph: ui.GlyphCheck, Primary: true, OnClick: a.finishVaultSetup},
 		}},
+		ui.Space(4),
+		ui.Divider{},
+		ui.Space(4),
+		ui.Label{Text: "Speech models", Strong: true, Center: true},
+		ui.Para{Text: "Downloaded once and kept on this PC. Any remaining downloads continue in the background after you launch.", Muted: true, Center: true},
+		ui.Group(a.modelCards(false)),
 	)
 	return ui.VStack{Gap: 12, MaxW: 580, Items: items}
 }

@@ -25,6 +25,9 @@ type Frame struct {
 	// HideSidebar omits the sidebar and centres the page column across the
 	// entire window width (used during initial setup and vault unlock).
 	HideSidebar bool
+	// Footer is an optional node laid out inside the page column near the
+	// bottom of the viewport (or below the page content when scrolling).
+	Footer Node
 
 	// Dock floats in a pill at the bottom of the page area, the page
 	// column's width, over a fade of the page (a recording's player); it
@@ -299,7 +302,7 @@ func (f Frame) status(c *Ctx, side, h float32) {
 	// Small sun/moon pill switch in the bottom-right corner of the sidebar.
 	var togRect RectF
 	if f.OnToggleTheme != nil {
-		tw, th := c.Px(48), c.Px(24)
+		tw, th := c.Px(themeSwitchW), c.Px(themeSwitchH)
 		cy := y + (c.Px(statusLineH)-c.Px(6))/2
 		togRect = RectF{rightEdge - tw, cy - th/2, rightEdge, cy + th/2}
 		rightEdge = togRect.L - c.Px(8)
@@ -348,33 +351,7 @@ func (f Frame) status(c *Ctx, side, h float32) {
 			cv.Text(f.Status, RectF{tx, r.T, r.R, r.B}, c.F(fontSmall), color)
 		}
 		if f.OnToggleTheme != nil {
-			rad := togRect.H() / 2
-			edge := max(1, c.Px(1))
-			trackCol := col(ColControl)
-			if hoverTog {
-				trackCol = col(ColControlHi)
-			}
-			cv.RoundRect(togRect, rad, col(ColEdge))
-			cv.RoundRect(togRect.Inset(edge), rad-edge, trackCol)
-
-			// Active side pill knob (left = sun / light, right = moon / dark).
-			pad := c.Px(2)
-			halfW := (togRect.W() - 2*pad) / 2
-			knob := RectF{togRect.L + pad, togRect.T + pad, togRect.L + pad + halfW, togRect.B - pad}
-			if !light {
-				knob = RectF{togRect.R - pad - halfW, togRect.T + pad, togRect.R - pad, togRect.B - pad}
-			}
-			cv.RoundRect(knob, knob.H()/2, col(ColCard))
-
-			sunBox := RectF{togRect.L + pad, togRect.T + pad, togRect.L + pad + halfW, togRect.B - pad}
-			moonBox := RectF{togRect.R - pad - halfW, togRect.T + pad, togRect.R - pad, togRect.B - pad}
-			iconSz := c.Px(13)
-			sunCol, moonCol := col(ColFaint), col(ColText)
-			if light {
-				sunCol, moonCol = col(ColText), col(ColFaint)
-			}
-			DrawIcon(cv, GlyphSun, sunBox, iconSz, sunCol)
-			DrawIcon(cv, GlyphMoon, moonBox, iconSz, moonCol)
+			drawThemeSwitch(cv, c, togRect, light, hoverTog)
 		}
 	})
 	if f.Status != "" && f.OnStatus != nil {
@@ -547,12 +524,21 @@ func (f Frame) page(c *Ctx, side, w, h float32) {
 	}
 	c.PushClip(view)
 	ph := f.Page.Layout(c, colX, pad-off, pw)
+	contentH := ph + 2*pad
+	if f.Footer != nil {
+		probe := NewCtx(c.Scale, c.M, c.Now, "", "", nil)
+		fh := f.Footer.Layout(probe, 0, 0, pw)
+		footerPadB := c.Px(24)
+		footerY := max(pad+ph+c.Px(20), h-reserve-footerPadB-fh)
+		f.Footer.Layout(c, colX, footerY-off, pw)
+		contentH = footerY + fh + footerPadB
+	}
 	c.PopClip()
 	if f.Dock != nil {
 		f.drawDock(c, dk)
 	}
 
-	maxScroll := max(0, ph+2*pad+reserve-h)
+	maxScroll := max(0, contentH+reserve-h)
 	if c.Scroll[id] > maxScroll { // the window grew, or the page got shorter
 		c.Scroll[id] = maxScroll
 	}
@@ -590,7 +576,7 @@ func (f Frame) page(c *Ctx, side, w, h float32) {
 			TrackTop:   top,
 			TrackH:     track,
 			ViewH:      h - reserve - view.T,
-			ContentH:   ph + 2*pad + reserve,
+			ContentH:   contentH + reserve,
 			ContentTop: pad,
 			Offset:     off,
 			MaxScroll:  maxScroll,
