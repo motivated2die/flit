@@ -261,8 +261,9 @@ func (a *App) personCard(p speakerid.Person, meetings []personMeeting, expanded 
 
 	cardItems := []ui.Node{header}
 	if expanded {
+		var body []ui.Node
 		if len(meetings) > 0 {
-			cardItems = append(cardItems, ui.Divider{}, ui.Caption("Recent meetings"))
+			body = append(body, ui.Caption("Recent meetings"))
 			limit := min(5, len(meetings))
 			for i := 0; i < limit; i++ {
 				pm := meetings[i]
@@ -271,21 +272,24 @@ func (a *App) personCard(p speakerid.Person, meetings []personMeeting, expanded 
 				if pm.autoTagged {
 					label += " · auto"
 				}
-				cardItems = append(cardItems, ui.Link{
+				body = append(body, ui.Link{
 					ID:      fmt.Sprintf("person:sess:%s:%s", p.ID, s.Meta.ID),
 					Label:   label,
 					OnClick: func() { a.go_(pageSession + s.Meta.ID) },
 				})
 			}
 			if len(meetings) > limit {
-				cardItems = append(cardItems, ui.Label{
+				body = append(body, ui.Label{
 					Text:  fmt.Sprintf("…and %d earlier", len(meetings)-limit),
 					Muted: true,
 				})
 			}
 		}
 		if len(p.Fingerprints) > 0 {
-			cardItems = append(cardItems, ui.Divider{}, ui.Caption("Voiceprints"))
+			if len(body) > 0 {
+				body = append(body, ui.Divider{})
+			}
+			body = append(body, ui.Caption("Voiceprints"))
 			for _, fp := range p.Fingerprints {
 				fp := fp
 				fpLabel := fp.CreatedAt.Local().Format("2 Jan 2006 · 15:04")
@@ -298,23 +302,24 @@ func (a *App) personCard(p speakerid.Person, meetings []personMeeting, expanded 
 				if fp.DeviceHint != "" {
 					fpDetail += " · " + fp.DeviceHint
 				}
-				cardItems = append(cardItems, ui.SettingRow{
+				body = append(body, ui.SettingRow{
 					Label:   fpLabel,
 					Detail:  fpDetail,
 					Control: a.confirmButtonAs("person:delfp:"+p.ID+":"+fp.ID, "Delete", "Click again", false, func() { a.deletePersonFingerprint(p.ID, fp.ID) }),
 				})
 			}
 		}
-		cardItems = append(cardItems,
-			ui.Divider{},
-			ui.SettingRow{
-				Label:   "Remove person",
-				Detail:  "Removes them and all saved voiceprints",
-				Control: a.confirmButtonAs("person:del:"+p.ID, "Delete", "Click again", false, func() { a.deleteKnownPerson(p.ID) }),
-			},
-		)
+		if len(body) > 0 {
+			body = append(body, ui.Divider{})
+		}
+		body = append(body, ui.SettingRow{
+			Label:   "Remove person",
+			Detail:  "Removes them and all saved voiceprints",
+			Control: a.confirmButtonAs("person:del:"+p.ID, "Delete", "Click again", false, func() { a.deleteKnownPerson(p.ID) }),
+		})
+		cardItems = append(cardItems, ui.Divider{}, ui.Inset{Left: 12, Right: 12, Bottom: 4, Child: ui.VStack{Gap: 6, Items: body}})
 	}
-	return ui.Card{Gap: 6, Pad: 10, Items: cardItems}
+	return ui.Card{Gap: 4, Pad: ui.ListCardPad, Items: cardItems}
 }
 
 func (a *App) peoplePage() ui.Node {

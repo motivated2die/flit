@@ -205,7 +205,7 @@ func TestRecordingRowSpeakerHoverDelayAndLinkAlign(t *testing.T) {
 func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
 	toggled := false
 	cardNode := Card{
-		Pad: 10,
+		Pad: ListCardPad,
 		Items: []Node{PersonHeader{
 			ID:       "person:card:1",
 			NameID:   "person:name:1",
@@ -224,8 +224,8 @@ func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
 	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
 	c.StartEdit = func(string, string, int) {}
 	h := cardNode.Layout(c, 0, 0, 500)
-	if h != 50 {
-		t.Fatalf("compact person card height = %v, want 50 (10+30+10)", h)
+	if h != 52 {
+		t.Fatalf("compact person card height = %v, want 52 (8+36+8)", h)
 	}
 
 	nameIdle, ok := c.HitByID("person:name:1")
@@ -233,7 +233,7 @@ func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
 		t.Fatal("missing idle name TextField hit")
 	}
 	// Right-aligned counts leave space on the right that clicks the toggle card.
-	rightHit, ok := c.HitAt(440, 25)
+	rightHit, ok := c.HitAt(430, 26)
 	if !ok || rightHit.ID != "person:card:1" {
 		t.Fatalf("hit over right-aligned counts = %+v, want person:card:1", rightHit)
 	}
@@ -253,5 +253,20 @@ func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
 	}
 	if nameEditing.R.R <= nameIdle.R.R+20 {
 		t.Fatalf("expected editing name field right edge (%.1f) wider than idle (%.1f)", nameEditing.R.R, nameIdle.R.R)
+	}
+
+	// ChoiceRow inside ListCardPad card keeps uniform 8 px gutter with zero bleed.
+	cChoice := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	choiceCard := Card{
+		Pad:   ListCardPad,
+		Items: []Node{ChoiceRow{ID: "mic:1", Title: "USB Mic", Level: -1, OnClick: func() {}}},
+	}
+	choiceCard.Layout(cChoice, 0, 0, 500)
+	chHit, ok := cChoice.HitByID("mic:1")
+	if !ok {
+		t.Fatal("missing mic:1 ChoiceRow hit")
+	}
+	if chHit.R.L != 8 || chHit.R.R != 492 {
+		t.Fatalf("ChoiceRow horizontal bounds = [%.1f..%.1f], want [8..492]", chHit.R.L, chHit.R.R)
 	}
 }

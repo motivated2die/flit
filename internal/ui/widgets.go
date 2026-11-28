@@ -146,22 +146,26 @@ func (s HStack) Layout(c *Ctx, x, y, w float32) float32 {
 	return h
 }
 
-// Inset lays out a Sized node lower by Top (logical pixels), to line it
-// up with taller neighbours in an HStack.
+// Inset lays out a node inset by Left/Top/Right/Bottom logical pixels.
+// Implements Sized when Child does, so Top can align buttons in an HStack.
 type Inset struct {
-	Top   float32
-	Child Node
+	Left, Top, Right, Bottom float32
+	Child                    Node
 }
 
 func (i Inset) Width(c *Ctx) float32 {
 	if sz, ok := i.Child.(Sized); ok {
-		return sz.Width(c)
+		return sz.Width(c) + c.Px(i.Left+i.Right)
 	}
 	return 0
 }
 
 func (i Inset) Layout(c *Ctx, x, y, w float32) float32 {
-	return c.Px(i.Top) + i.Child.Layout(c, x, y+c.Px(i.Top), w)
+	if i.Child == nil {
+		return 0
+	}
+	l, t, r, b := c.Px(i.Left), c.Px(i.Top), c.Px(i.Right), c.Px(i.Bottom)
+	return i.Child.Layout(c, x+l, y+t, max(0, w-l-r)) + t + b
 }
 
 // Group lays out nodes one under the other with the same gap as the
@@ -275,6 +279,11 @@ func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
 }
 
 // --- containers -----------------------------------------------------------
+
+// ListCardPad is the uniform padding (in logical px) used by list-entry
+// containers (Meetings, Calendar, People, Audio) so rows share even outer
+// gutters around their hover highlights.
+const ListCardPad float32 = 8
 
 // Card groups nodes on a lighter rounded surface.
 type Card struct {
@@ -799,12 +808,13 @@ func (l ListRow) Layout(c *Ctx, x, y, w float32) float32 {
 		return h
 	}
 	hover := c.Hover == l.ID && l.OnClick != nil
-	ix := x + c.Px(14)
-	icon := RectF{ix, y, ix + c.Px(20), y + h}
-	tx := icon.R + c.Px(12)
+	left := x + c.Px(rowPadX)
+	right := x + w - c.Px(rowPadX)
+	icon := RectF{left, y, left + c.Px(rowIcon), y + h}
+	tx := rowText(c, x, false)
+	chev := RectF{right - c.Px(14), y, right, y + h}
 	tw := c.M.TextWidth(l.Trailing, c.F(fontSmall))
-	trail := RectF{x + w - c.Px(34) - tw, y, x + w - c.Px(34), y + h}
-	chev := RectF{x + w - c.Px(30), y, x + w - c.Px(10), y + h}
+	trail := RectF{chev.L - c.Px(8) - tw, y, chev.L - c.Px(8), y + h}
 	mid := y + h/2
 	if l.Live {
 		c.Animating = true
@@ -970,23 +980,25 @@ func (r ChoiceRow) Layout(c *Ctx, x, y, w float32) float32 {
 	if r.Detail == "" {
 		h = c.Px(42)
 	}
-	row := RectF{x - c.Px(8), y, x + w + c.Px(8), y + h}
+	row := RectF{x, y, x + w, y + h}
 	if !c.Visible(row) {
 		return h
 	}
 	hover := c.Hover == r.ID && r.OnClick != nil
 	mid := y + h/2
 	rad := c.Px(8)
-	cx := x + rad
+	left := x + c.Px(rowPadX)
+	right := x + w - c.Px(rowPadX)
+	cx := left + rad
 	meterW := float32(0)
 	if r.Level >= 0 {
 		meterW = c.Px(110)
 		c.Animating = true
 	}
 	tx := cx + rad + c.Px(12)
-	tr := x + w - meterW - c.Px(12)
+	tr := right - meterW - c.Px(12)
 	bh := c.Px(6)
-	bar := RectF{x + w - meterW, mid - bh/2, x + w, mid + bh/2}
+	bar := RectF{right - meterW, mid - bh/2, right, mid + bh/2}
 	lv := max(0, min(1, r.Level))
 	c.Draw(func(cv Canvas) {
 		if hover {
@@ -1034,17 +1046,19 @@ type PersonHeader struct {
 }
 
 func (p PersonHeader) Layout(c *Ctx, x, y, w float32) float32 {
-	h := c.Px(30)
-	row := RectF{x - c.Px(6), y - c.Px(6), x + w + c.Px(6), y + h + c.Px(6)}
+	h := c.Px(36)
+	row := RectF{x, y, x + w, y + h}
 	if !c.Visible(row) {
 		return h
 	}
 	editing := c.Edit != nil && p.NameID != "" && c.Edit.ID == p.NameID
 	hover := c.Hover == p.ID || c.Hover == p.NameID || strings.HasPrefix(c.Hover, p.ID+":")
-	iconR := RectF{x, y, x + c.Px(20), y + h}
-	tx := x + c.Px(30)
-	chevW := c.Px(24)
-	chevR := RectF{x + w - chevW, y, x + w, y + h}
+	left := x + c.Px(rowPadX)
+	right := x + w - c.Px(rowPadX)
+	iconR := RectF{left, y, left + c.Px(rowIcon), y + h}
+	tx := rowText(c, x, false)
+	chevW := c.Px(20)
+	chevR := RectF{right - chevW, y, right, y + h}
 	fDetail := c.F(fontSmall)
 	fDetail.Right = true
 	detailRight := chevR.L - c.Px(8)
@@ -1057,8 +1071,8 @@ func (p PersonHeader) Layout(c *Ctx, x, y, w float32) float32 {
 		cw = max(0, detailR.L-c.Px(12)-tx)
 	}
 	c.Draw(func(cv Canvas) {
-		if hover && !p.Expanded {
-			cv.RoundRect(row, c.Px(8), RGBA(ColCardHover, 0.55))
+		if hover {
+			cv.RoundRect(row, c.Px(8), col(ColCardHover))
 		}
 		if p.Glyph != "" {
 			gc := col(ColMuted)

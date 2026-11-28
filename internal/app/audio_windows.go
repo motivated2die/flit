@@ -146,10 +146,10 @@ func (a *App) audioPage() ui.Node {
 		ui.Para{Text: "Speak, and play something: the bars show which device hears it. Choosing another device during a recording switches the recording over. While this page is open, Windows shows that flit uses the microphone.", Muted: true},
 		ui.HStack{Items: []ui.Node{ui.Link{ID: "audio:reload", Glyph: ui.GlyphRefresh, Label: "Look for devices again", OnClick: func() { a.reloadDevices() }}}},
 		ui.Caption("Your microphone (Me)"),
-		ui.Card{Gap: 0, Items: mics},
+		ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: mics},
 		ui.Caption("What this PC plays (Them)"),
 		ui.Para{Text: "A detected meeting is recorded from the meeting app itself, whatever device it plays to. This choice is for recording by hand, and for when that isn't possible.", Muted: true, Small: true},
-		ui.Card{Gap: 0, Items: outs},
+		ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: outs},
 		ui.Caption("Apps using a microphone now"),
 		a.micUsersCard(),
 	}}
@@ -181,7 +181,7 @@ func (a *App) micUsersCard() ui.Node {
 		rows = append(rows, ui.ListRow{ID: fmt.Sprintf("user:%d", u.PID), Glyph: ui.GlyphMic, Title: title,
 			Detail: fmt.Sprintf("%s (process %d) uses %s", u.Exe, u.PID, mic), Trailing: state})
 	}
-	return ui.Card{Gap: 0, Items: rows}
+	return ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: rows}
 }
 
 func (a *App) setMic(id, name string) {

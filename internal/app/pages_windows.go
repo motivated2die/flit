@@ -479,7 +479,7 @@ func (a *App) recordingRows(list []*session.Session, scope string, snippets map[
 			},
 		})
 	}
-	return ui.Card{Gap: 0, Items: rows}
+	return ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: rows}
 }
 
 // hasNotes reports whether meeting s has non-empty notes (in memory or on disk).

@@ -354,7 +354,7 @@ func (a *App) calendarPage() ui.Node {
 	var rows []ui.Node
 	flush := func() {
 		if len(rows) > 0 {
-			items = append(items, ui.Space(4), ui.Caption(dayName(day, today)), ui.Card{Gap: 0, Items: rows})
+			items = append(items, ui.Space(4), ui.Caption(dayName(day, today)), ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: rows})
 			rows = nil
 		}
 	}
@@ -410,7 +410,7 @@ func (a *App) upcomingSection() []ui.Node {
 	if len(rows) == 0 {
 		return append(items, ui.Card{Items: []ui.Node{ui.Para{Text: "No more meetings in the next seven days.", Muted: true}}})
 	}
-	return append(items, ui.Card{Gap: 0, Items: rows})
+	return append(items, ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: rows})
 }
 
 // nextMeetings are the next n timed meetings not over yet.
