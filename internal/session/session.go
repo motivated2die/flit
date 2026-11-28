@@ -30,19 +30,20 @@ const (
 
 // Files in a session folder.
 const (
-	MetaFile        = "meta.json"
-	MeFile          = "me.wav"
-	ThemFile        = "them.wav"
-	MeM4A           = "me.m4a"
-	ThemM4A         = "them.m4a"
-	TranscriptJSON  = "transcript.json"
-	TranscriptText  = "transcript.txt"
-	TranscriptMD    = "transcript.md"
-	SpeakersFile    = "speakers.json" // the names the user gave the speakers
-	NotesFile       = "notes.md"      // the user's notes (Markdown)
-	NotesTimesFile  = "notes.json"    // when each line of the notes was typed
-	SummaryFile     = "summary.md"    // the summary written on request
-	SummaryInfoFile = "summary.json"  // how it was written
+	MetaFile           = "meta.json"
+	MeFile             = "me.wav"
+	ThemFile           = "them.wav"
+	MeM4A              = "me.m4a"
+	ThemM4A            = "them.m4a"
+	TranscriptJSON     = "transcript.json"
+	TranscriptText     = "transcript.txt"
+	TranscriptMD       = "transcript.md"
+	SpeakersFile       = "speakers.json"        // the names the user gave the speakers
+	SpeakerVectorsFile = "speaker_vectors.json" // extracted speaker embedding vectors (no audio)
+	NotesFile          = "notes.md"             // the user's notes (Markdown)
+	NotesTimesFile     = "notes.json"           // when each line of the notes was typed
+	SummaryFile        = "summary.md"           // the summary written on request
+	SummaryInfoFile    = "summary.json"         // how it was written
 )
 
 // MaxRetries is how often a failed transcription is retried on start.
@@ -67,9 +68,17 @@ type Meta struct {
 	// Devices lists the devices recorded and when they were switched to.
 	Devices []DeviceUse `json:"devices,omitempty"`
 	// Speakers is how many people diarization told apart on the meeting
-	// track (0: not run, or one voice); SpeakersError why it failed.
+	// track (0: not run, or one voice); MeSpeakers is the same for the
+	// microphone track when multiple voices cross the threshold;
+	// SpeakersError why diarization failed.
 	Speakers      int    `json:"speakers,omitempty"`
+	MeSpeakers    int    `json:"meSpeakers,omitempty"`
 	SpeakersError string `json:"speakersError,omitempty"`
+	// TrimStart and TrimEnd non-destructively limit the active portion of the
+	// transcript shown in the UI, exported to .txt/.md, and passed to summaries
+	// (0 means untrimmed at that end).
+	TrimStart time.Duration `json:"trimStart,omitempty"`
+	TrimEnd   time.Duration `json:"trimEnd,omitempty"`
 	// TitleByUser: the user named the recording; the calendar leaves the
 	// title alone.
 	TitleByUser bool `json:"titleByUser,omitempty"`

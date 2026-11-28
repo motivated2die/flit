@@ -8,9 +8,19 @@ import (
 
 	"github.com/motivated2die/flit/internal/engine/native"
 	"github.com/motivated2die/flit/internal/models"
+	"github.com/motivated2die/flit/internal/speakerid"
 	"github.com/motivated2die/flit/internal/sysinfo"
 	"github.com/motivated2die/flit/internal/ui"
 )
+
+// speakerEngineItem represents the optional sherpa-onnx voiceprint runtime
+// download in the same progress cards as the speech models. Downloaded only
+// when the user opts in to cross-meeting voice recognition.
+var speakerEngineItem = models.Model{
+	ID:   "engine-speakerid",
+	Name: "Voice recognition engine (sherpa-onnx)",
+	Size: speakerid.RuntimeBundleSize,
+}
 
 // Model downloads, as the app shows them: each model the settings need on
 // its own card (the welcome page; Home while they download), its
@@ -104,6 +114,12 @@ func (a *App) neededModels() []models.Model {
 	if a.wantVulkan() {
 		out = append(out, vulkanEngineItem)
 	}
+	if a.cfg.SpeakerVoices {
+		if m, ok := models.Default(models.RoleSpeakerID, ""); ok {
+			out = append(out, m)
+		}
+		out = append(out, speakerEngineItem)
+	}
 	return out
 }
 
@@ -112,9 +128,17 @@ func (a *App) neededModels() []models.Model {
 func (a *App) modelCards(active bool) []ui.Node {
 	var out []ui.Node
 	for _, m := range a.neededModels() {
-		role := map[models.Role]string{models.RoleASR: "Speech model", models.RoleVAD: "Voice detection", models.RoleDiarize: "Telling speakers apart"}[m.Role]
-		if m.ID == vulkanEngineItem.ID {
+		role := map[models.Role]string{
+			models.RoleASR:       "Speech model",
+			models.RoleVAD:       "Voice detection",
+			models.RoleDiarize:   "Telling speakers apart",
+			models.RoleSpeakerID: "Voice recognition",
+		}[m.Role]
+		switch m.ID {
+		case vulkanEngineItem.ID:
 			role = "Graphics support"
+		case speakerEngineItem.ID:
+			role = "Voice recognition engine"
 		}
 		size := sysinfo.Bytes(uint64(m.Size))
 		c := ui.ProgressCard{ID: "dl:" + m.ID, Title: m.Name}
@@ -141,6 +165,9 @@ func (a *App) modelCards(active bool) []ui.Node {
 func (a *App) onDisk(m models.Model) bool {
 	if m.ID == vulkanEngineItem.ID {
 		return native.HasVulkan(a.dataDir)
+	}
+	if m.ID == speakerEngineItem.ID {
+		return speakerid.HasRuntime(a.dataDir)
 	}
 	st, err := os.Stat(m.Path(modelsDir(a.dataDir)))
 	return err == nil && st.Size() == m.Size

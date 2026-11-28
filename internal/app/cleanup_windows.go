@@ -11,13 +11,15 @@ import (
 	"github.com/motivated2die/flit/internal/install"
 	"github.com/motivated2die/flit/internal/logx"
 	"github.com/motivated2die/flit/internal/session"
+	"github.com/motivated2die/flit/internal/speakerid"
 	"github.com/motivated2die/flit/internal/sysinfo"
 	"github.com/motivated2die/flit/internal/ui"
 )
 
 // Cleaning up after flit: the Settings page's danger section frees space
-// (old audio, all audio, all recordings, the downloaded models) and
-// uninstalls flit. Each action asks for a second click first.
+// (old audio, all audio, all recordings, known people/voiceprints, the
+// downloaded models) and uninstalls flit. Each action asks for a second click
+// first.
 
 // oldAudioAge is when a transcribed recording's audio counts as old.
 const oldAudioAge = 30 * 24 * time.Hour
@@ -25,8 +27,8 @@ const oldAudioAge = 30 * 24 * time.Hour
 // usage is what the cleanup actions would remove, counted when the
 // Settings page opens and after each cleanup (not on every repaint).
 type usage struct {
-	oldAudio, allAudio, recordings, models int64
-	oldAudioN, allAudioN, recordingsN      int
+	oldAudio, allAudio, recordings, models           int64
+	oldAudioN, allAudioN, recordingsN, peopleN, fpsN int
 }
 
 func (a *App) countUsage() {
@@ -50,7 +52,11 @@ func (a *App) countUsage() {
 			u.oldAudioN++
 		}
 	}
-	u.models = dirSize(modelsDir(a.dataDir))
+	u.models = dirSize(modelsDir(a.dataDir)) + dirSize(speakerid.RuntimeRoot(a.dataDir))
+	for _, p := range a.peopleLib().People {
+		u.peopleN++
+		u.fpsN += len(p.Fingerprints)
+	}
 	a.usage = u
 }
 
@@ -118,6 +124,9 @@ func (a *App) deleteModels() {
 	} else {
 		logx.Printf("deleted the downloaded models")
 	}
+	if err := os.RemoveAll(speakerid.RuntimeRoot(a.dataDir)); err != nil {
+		logx.Printf("deleting the voice runtime: %v", err)
+	}
 	a.afterCleanup()
 }
 
@@ -152,10 +161,11 @@ func (a *App) askUninstall() {
 	a.invalidate()
 }
 
-// closePopover closes the uninstall popover (Cancel, Esc).
+// closePopover closes any active modal/dropdown popover (Cancel, Esc, backdrop).
 func (a *App) closePopover() {
-	if a.uninstallAsk {
+	if a.uninstallAsk || a.copyMenuOpen {
 		a.uninstallAsk = false
+		a.copyMenuOpen = false
 		a.invalidate()
 	}
 }
@@ -214,9 +224,13 @@ func (a *App) dangerSection() []ui.Node {
 			fmt.Sprintf("%s in %s", sysinfo.Bytes(uint64(u.recordings)), plural(u.recordingsN, "recording")),
 			"Delete all", none(u.recordingsN), a.deleteAllRecordings),
 		ui.Divider{},
+		row("clean:people", "Known people and voiceprints",
+			fmt.Sprintf("%s with %s", plural(u.peopleN, "person"), plural(u.fpsN, "voiceprint")),
+			"Delete all", none(u.peopleN), a.deleteAllPeople),
+		ui.Divider{},
 		row("clean:models", "Downloaded speech models",
 			sysinfo.Bytes(uint64(u.models))+"; downloaded again for the next transcription",
-			"Delete", u.models == 0 || a.working != nil || a.finding != nil, a.deleteModels),
+			"Delete", u.models == 0 || a.working != nil || a.finding != nil || a.matching, a.deleteModels),
 	}
 	if install.IsInstalledCopy() {
 		rows = append(rows, ui.Divider{}, ui.SettingRow{
@@ -242,6 +256,9 @@ func (a *App) removeSession(s *session.Session) bool {
 	if err := os.RemoveAll(s.Dir); err != nil {
 		logx.Printf("deleting %s: %v", s.Meta.ID, err)
 		return false
+	}
+	if a.peopleLib().UnlinkSession(s.Meta.ID) > 0 {
+		a.savePeople()
 	}
 	logx.Printf("deleted %s", s.Meta.ID)
 	if a.lastReady != nil && a.lastReady.Dir == s.Dir {

@@ -57,6 +57,10 @@ func (fakeBackend) Diarize(pcm []float32) ([]pipeline.SpeakerTurn, error) {
 	return []pipeline.SpeakerTurn{{T0: 0, T1: ms / 2, Speaker: 1}, {T0: ms / 2, T1: ms, Speaker: 2}}, nil
 }
 
+func (fakeBackend) Embed(pcm []float32) ([]float32, error) {
+	return []float32{float32(len(pcm)), 1, 0}, nil
+}
+
 func (fakeBackend) Transcribe(pcm []float32, opt pipeline.Options) ([]pipeline.Segment, error) {
 	switch opt.Language {
 	case "crash":
@@ -128,6 +132,10 @@ func TestSupervisorStartsLoadsAndTranscribes(t *testing.T) {
 	probs, frame, err := s.VAD(context.Background(), make([]float32, 2048))
 	if err != nil || frame != 512 || len(probs) != 4 {
 		t.Fatalf("VAD %v %d %v", probs, frame, err)
+	}
+	vec, err := s.Embed(context.Background(), make([]float32, 8000))
+	if err != nil || len(vec) != 3 || vec[0] != 8000 {
+		t.Fatalf("Embed %v %v", vec, err)
 	}
 }
 

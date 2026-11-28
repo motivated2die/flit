@@ -60,21 +60,65 @@ var amiFiles = []download.File{
 	{URL: "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip", SHA256: "b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d", Size: 22887865},
 }
 
-// The participants of IS1009a by headset channel (AMI corpusResources/
-// meetings.xml): channel 0, the project manager, is "Me".
-var amiSpeakers = []struct{ agent, id, role string }{
+// The participants of IS1009a-d and ES2004a-b by headset channel
+// (AMI corpusResources/meetings.xml): channel 0 is "Me".
+type amiSpeaker struct{ agent, id, role string }
+
+type amiSpec struct {
+	id          string
+	description string
+	speakers    []amiSpeaker
+	files       []download.File // optional pinned files; if empty, constructed from id
+	fiveMin     bool            // also emit -5min cut
+}
+
+var amiIS1009Speakers = []amiSpeaker{
 	{"A", "FIE088", "project manager"},
 	{"B", "FIO087", "user interface designer"},
 	{"C", "FIO084", "industrial designer"},
 	{"D", "FIO089", "marketing expert"},
 }
 
-const amiAttribution = "AMI Meeting Corpus (Carletta et al., 2005), meeting IS1009a, https://groups.inf.ed.ac.uk/ami/corpus/ — CC BY 4.0. Speaker reference: pyannote/AMI-diarization-setup (only_words)."
+var amiES2004Speakers = []amiSpeaker{
+	{"A", "MEO015", "user interface designer"},
+	{"B", "FEE013", "project manager"},
+	{"C", "MEE014", "industrial designer"},
+	{"D", "FEE016", "marketing expert"},
+}
+
+var amiSpeakers = amiIS1009Speakers
+
+const amiAttribution = "AMI Meeting Corpus (Carletta et al., 2005), https://groups.inf.ed.ac.uk/ami/corpus/ — CC BY 4.0. Speaker reference: pyannote/AMI-diarization-setup (only_words)."
+
+func amiSpecFor(id string, speakers []amiSpeaker, fiveMin bool, pinned []download.File) amiSpec {
+	if len(pinned) == 0 {
+		base := fmt.Sprintf("https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/%s/audio/", id)
+		for i := range 4 {
+			pinned = append(pinned, download.File{URL: fmt.Sprintf("%s%s.Headset-%d.wav", base, id, i)})
+		}
+		pinned = append(pinned,
+			download.File{URL: fmt.Sprintf("%s%s.Mix-Headset.wav", base, id)},
+			download.File{URL: amiSetup + fmt.Sprintf("only_words/rttms/test/%s.rttm", id)},
+			amiFiles[6], // ami_public_manual_1.6.2.zip
+		)
+	}
+	return amiSpec{
+		id:          id,
+		description: "Real meeting (design team, English, 4 people in one room). Me = channel 0 headset; Them = the other three headsets mixed. Each headset is gated to its wearer's reference turns (crosstalk removed, as in an online meeting's separate tracks); me-bleed.wav adds Them at -18 dB, 30 ms late. mix.wav is AMI's original headset mix.",
+		speakers:    speakers,
+		files:       pinned,
+		fiveMin:     fiveMin,
+	}
+}
 
 func buildAMI(ctx context.Context, root, out string) error {
+	return buildAMISpec(ctx, root, out, amiSpecFor(amiMeeting, amiIS1009Speakers, true, amiFiles))
+}
+
+func buildAMISpec(ctx context.Context, root, out string, spec amiSpec) error {
 	cache := filepath.Join(root, ".cache", "ami")
 	paths := map[string]string{}
-	for _, f := range amiFiles {
+	for _, f := range spec.files {
 		f.Dest = filepath.Join(cache, filepath.Base(f.URL))
 		if err := get(ctx, f); err != nil {
 			return err
@@ -83,7 +127,7 @@ func buildAMI(ctx context.Context, root, out string) error {
 	}
 	headsets := make([]wav.Audio, 4)
 	for i := range headsets {
-		a, err := wav.ReadFile(paths[fmt.Sprintf("IS1009a.Headset-%d.wav", i)])
+		a, err := wav.ReadFile(paths[fmt.Sprintf("%s.Headset-%d.wav", spec.id, i)])
 		if err != nil {
 			return err
 		}
@@ -92,11 +136,11 @@ func buildAMI(ctx context.Context, root, out string) error {
 		}
 		headsets[i] = a
 	}
-	mix, err := wav.ReadFile(paths["IS1009a.Mix-Headset.wav"])
+	mix, err := wav.ReadFile(paths[fmt.Sprintf("%s.Mix-Headset.wav", spec.id)])
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(paths["IS1009a.rttm"])
+	f, err := os.Open(paths[fmt.Sprintf("%s.rttm", spec.id)])
 	if err != nil {
 		return err
 	}
@@ -111,36 +155,38 @@ func buildAMI(ctx context.Context, root, out string) error {
 	// reference, padded): clean tracks, as a meeting app delivers them.
 	// me-bleed.wav then adds Them to Me deliberately, like loudspeakers.
 	for i := range headsets {
-		gate(headsets[i].Samples, turns, amiSpeakers[i].id, 16000)
+		gate(headsets[i].Samples, turns, spec.speakers[i].id, 16000)
 	}
 	me := headsets[0].Samples
 	them := sum(headsets[1].Samples, headsets[2].Samples, headsets[3].Samples)
 	meBleed := addBleed(me, them, 16000)
-	segs, err := amiSegments(paths["ami_public_manual_1.6.2.zip"])
+	segs, err := amiSegmentsFor(paths["ami_public_manual_1.6.2.zip"], spec.id, spec.speakers)
 	if err != nil {
 		return err
 	}
-	speakers := []eval.Speaker{{ID: amiSpeakers[0].id, Track: "me", Label: "Me"}}
-	for i, s := range firstAppearance(segs, amiSpeakers[0].id) {
+	speakers := []eval.Speaker{{ID: spec.speakers[0].id, Track: "me", Label: "Me"}}
+	for i, s := range firstAppearance(segs, spec.speakers[0].id) {
 		speakers = append(speakers, eval.Speaker{ID: s, Track: "them", Label: fmt.Sprintf("Them %d", i+1)})
 	}
 	total := time.Duration(len(me)) * time.Second / 16000
-	for _, cut := range []struct {
+	type cutSpec struct {
 		name     string
 		from, to time.Duration
-	}{
-		{"ami-IS1009a", 0, total},
-		{"ami-IS1009a-5min", 50 * time.Second, 350 * time.Second},
-	} {
+	}
+	cuts := []cutSpec{{"ami-" + spec.id, 0, total}}
+	if spec.fiveMin {
+		cuts = append(cuts, cutSpec{"ami-" + spec.id + "-5min", 50 * time.Second, 350 * time.Second})
+	}
+	for _, cut := range cuts {
 		dir := filepath.Join(out, cut.name)
 		a, b := int(cut.from.Seconds()*16000), min(len(me), int(cut.to.Seconds()*16000))
-		desc := "Real meeting (design team, English, 4 people in one room). Me = the project manager's headset; Them = the other three headsets mixed. Each headset is gated to its wearer's reference turns (crosstalk removed, as in an online meeting's separate tracks); me-bleed.wav adds Them at -18 dB, 30 ms late. mix.wav is AMI's original headset mix."
+		desc := spec.description
 		if cut.from > 0 {
-			desc = fmt.Sprintf("Minutes %s–%s of ami-IS1009a. ", clock(cut.from), clock(cut.to)) + desc
+			desc = fmt.Sprintf("Minutes %s–%s of ami-%s. ", clock(cut.from), clock(cut.to), spec.id) + desc
 		}
 		m := eval.Manifest{
 			Name: cut.name, Description: desc, Language: "en",
-			Source: "AMI IS1009a", License: "CC BY 4.0", Attribution: amiAttribution,
+			Source: "AMI " + spec.id, License: "CC BY 4.0", Attribution: amiAttribution,
 			Seconds:  float64(b-a) / 16000,
 			Tracks:   map[string]string{"me": "me.wav", "them": "them.wav", "mix": "mix.wav", "me-bleed": "me-bleed.wav"},
 			Speakers: speakers,
@@ -154,17 +200,17 @@ func buildAMI(ctx context.Context, root, out string) error {
 	return nil
 }
 
-// amiSegments reads the four participants' words from the AMI manual
+// amiSegmentsFor reads the four participants' words from the AMI manual
 // annotations and joins them into segments at pauses of 1 s or more.
-func amiSegments(zipPath string) ([]eval.ReferenceSegment, error) {
+func amiSegmentsFor(zipPath, meetingID string, spks []amiSpeaker) ([]eval.ReferenceSegment, error) {
 	z, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return nil, err
 	}
 	defer z.Close()
 	var out []eval.ReferenceSegment
-	for _, sp := range amiSpeakers {
-		name := fmt.Sprintf("words/%s.%s.words.xml", amiMeeting, sp.agent)
+	for _, sp := range spks {
+		name := fmt.Sprintf("words/%s.%s.words.xml", meetingID, sp.agent)
 		var words []amiWord
 		for _, f := range z.File {
 			if f.Name != name {

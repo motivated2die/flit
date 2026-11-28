@@ -21,6 +21,7 @@ import (
 	"github.com/motivated2die/flit/internal/instance"
 	"github.com/motivated2die/flit/internal/logx"
 	"github.com/motivated2die/flit/internal/session"
+	"github.com/motivated2die/flit/internal/speakerid"
 	"github.com/motivated2die/flit/internal/sysinfo"
 	"github.com/motivated2die/flit/internal/transcript"
 	"github.com/motivated2die/flit/internal/ui"
@@ -98,6 +99,12 @@ type App struct {
 	// share of the recording).
 	scrubbing bool
 	scrubAt   float32
+	// trimming holds the live handle preview while a PlayerBar trim handle is
+	// dragged; the session's transcript and caches only update on release.
+	trimming   bool
+	trimSessID string
+	trimStart  time.Duration
+	trimEnd    time.Duration
 	// The Recordings page's search: the words, whether transcripts are
 	// searched too, and each transcript's text in lower case.
 	search     string
@@ -120,8 +127,9 @@ type App struct {
 	downloads   map[string]*modelDownload
 	downloadErr map[string]error
 	// The transcript paragraph whose copy button was just used, and when.
-	copied   string
-	copiedAt time.Time
+	copied       string
+	copiedAt     time.Time
+	copyMenuOpen bool
 	// autoFrom is when the countdown to record the detected meeting
 	// started (zero: none); autoToken tells a stale timer from the current.
 	cal       *calendarState // nil until started (and in tests)
@@ -153,10 +161,17 @@ type App struct {
 	// speakerCache holds each session's speakers (read from its transcript)
 	// until it changes.
 	speakerCache map[string][]transcript.SpeakerSummary
-	progress     float64
-	status       string // what the engine side is doing, for the tooltip
-	lastReady    *session.Session
-	failed       error
+	// Known people & voiceprints (opt-in; people.json under dataDir).
+	people         *speakerid.Library
+	speakerFilter  map[string]string
+	expandedPeople map[string]bool
+	peopleSearch   string
+	matching       bool
+	personErr      string
+	progress       float64
+	status         string // what the engine side is doing, for the tooltip
+	lastReady      *session.Session
+	failed         error
 
 	// update is the check for newer releases and their download.
 	update updater
@@ -210,6 +225,7 @@ func runTray(args []string) int {
 	if a.cfg, err = config.Load(dataDir); err != nil {
 		logx.Printf("config: %v", err)
 	}
+	a.loadPeople()
 	ui.SetTheme(a.cfg.LightTheme)
 	a.initGPU()
 	a.syncProviders()
@@ -528,12 +544,13 @@ func removeFiles(dataDir string, wipe bool) error {
 			dirs = append(dirs, dataDir)
 		}
 	case removableDataDir(dataDir):
-		// Kept: recordings, transcripts, settings and the downloaded
-		// models. The engine's DLLs, unpacked from the exe, are the
-		// program's, not data: they go with it.
-		engine := filepath.Join(dataDir, "engine")
-		if err := install.RemoveAll(engine, 5*time.Second); err != nil {
-			dirs = append(dirs, engine)
+		// Kept: recordings, transcripts, settings, known people and the
+		// downloaded models. The engine's DLLs, unpacked from the exe or
+		// extracted for runtime use, go with the program.
+		for _, dir := range []string{filepath.Join(dataDir, "engine"), speakerid.RuntimeRoot(dataDir)} {
+			if err := install.RemoveAll(dir, 5*time.Second); err != nil {
+				dirs = append(dirs, dir)
+			}
 		}
 	}
 	return install.DeleteLater(dirs...)

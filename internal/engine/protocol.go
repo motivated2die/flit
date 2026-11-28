@@ -27,6 +27,7 @@ const (
 	OpVAD        = "vad"
 	OpTranscribe = "transcribe"
 	OpDiarize    = "diarize"
+	OpEmbed      = "embed"
 )
 
 // Request is a message to the worker.
@@ -40,24 +41,27 @@ type Request struct {
 
 // LoadSpec says which models the worker loads.
 type LoadSpec struct {
-	EngineDir string `json:"engineDir"` // folder with transcribe.dll
-	ASRModel  string `json:"asrModel,omitempty"`
-	VADModel  string `json:"vadModel,omitempty"`
-	DiarModel string `json:"diarModel,omitempty"` // loaded on the first diarize request
-	CPUOnly   bool   `json:"cpuOnly,omitempty"`
-	Threads   int    `json:"threads,omitempty"`
+	EngineDir      string `json:"engineDir"` // folder with transcribe.dll
+	ASRModel       string `json:"asrModel,omitempty"`
+	VADModel       string `json:"vadModel,omitempty"`
+	DiarModel      string `json:"diarModel,omitempty"`      // loaded on the first diarize request
+	EmbedEngineDir string `json:"embedEngineDir,omitempty"` // folder with sherpa-onnx-c-api.dll
+	EmbedModel     string `json:"embedModel,omitempty"`     // loaded on the first embed request
+	CPUOnly        bool   `json:"cpuOnly,omitempty"`
+	Threads        int    `json:"threads,omitempty"`
 }
 
 // Response is the worker's answer to the request with the same ID.
 type Response struct {
-	ID       uint64                 `json:"id"`
-	Error    string                 `json:"error,omitempty"`
-	Status   int                    `json:"status,omitempty"` // engine status for an engine error
-	Frame    int                    `json:"frame,omitempty"`
-	Probs    []float32              `json:"probs,omitempty"`
-	Segments []pipeline.Segment     `json:"segments,omitempty"`
-	Turns    []pipeline.SpeakerTurn `json:"turns,omitempty"`
-	Info     *Info                  `json:"info,omitempty"`
+	ID        uint64                 `json:"id"`
+	Error     string                 `json:"error,omitempty"`
+	Status    int                    `json:"status,omitempty"` // engine status for an engine error
+	Frame     int                    `json:"frame,omitempty"`
+	Probs     []float32              `json:"probs,omitempty"`
+	Segments  []pipeline.Segment     `json:"segments,omitempty"`
+	Turns     []pipeline.SpeakerTurn `json:"turns,omitempty"`
+	Embedding []float32              `json:"embedding,omitempty"`
+	Info      *Info                  `json:"info,omitempty"`
 }
 
 // Info describes the loaded engine.

@@ -291,11 +291,6 @@ func (a *App) recordingsPage() ui.Node {
 	}
 	items = append(items,
 		ui.Para{Text: n + " · " + sysinfo.Bytes(uint64(a.storage)) + " on disk. Settings can free up space; a meeting's page can delete its audio or all of it.", Muted: true},
-		ui.HStack{Gap: 8, Items: []ui.Node{
-			ui.Button{ID: "rec:folder", Label: "Open folder", Glyph: ui.GlyphFolder, OnClick: func() { openFolder(session.Root(a.dataDir)) }},
-			ui.Button{ID: "rec:clean", Label: "Free up space", OnClick: func() { a.go_(pageSettings) }},
-		}},
-		ui.Space(4),
 		a.searchBar())
 	found, snippets := a.searchSessions()
 	if strings.TrimSpace(a.search) != "" {
@@ -311,10 +306,49 @@ func (a *App) recordingsPage() ui.Node {
 		}
 		items = append(items, ui.Para{Text: line, Muted: true, Small: true})
 	}
-	if len(found) > 0 {
-		items = append(items, a.recordingRows(found, "rec", snippets))
+	thisWeek, lastWeek, older := groupSessionsByAge(found, time.Now())
+	hasAbove := false
+	addGroup := func(title string, group []*session.Session) {
+		if len(group) == 0 {
+			return
+		}
+		if title != "" {
+			if hasAbove {
+				items = append(items, ui.Space(4))
+			}
+			items = append(items, ui.Caption(title))
+		}
+		items = append(items, a.recordingRows(group, "rec", snippets))
+		hasAbove = true
 	}
-	return ui.VStack{Gap: 12, Items: items}
+	addGroup("", thisWeek)
+	addGroup("Last week", lastWeek)
+	addGroup("Older meetings", older)
+	return ui.VStack{Gap: 10, Items: items}
+}
+
+func startOfWeek(t time.Time) time.Time {
+	lt := t.Local()
+	offset := (int(lt.Weekday()) + 6) % 7 // Monday = 0 .. Sunday = 6
+	y, m, d := lt.Date()
+	return time.Date(y, m, d-offset, 0, 0, 0, 0, lt.Location())
+}
+
+func groupSessionsByAge(list []*session.Session, now time.Time) (thisWeek, lastWeek, older []*session.Session) {
+	thisWeekStart := startOfWeek(now)
+	lastWeekStart := thisWeekStart.AddDate(0, 0, -7)
+	for _, s := range list {
+		started := s.Meta.Started.Local()
+		switch {
+		case !started.Before(thisWeekStart):
+			thisWeek = append(thisWeek, s)
+		case !started.Before(lastWeekStart):
+			lastWeek = append(lastWeek, s)
+		default:
+			older = append(older, s)
+		}
+	}
+	return thisWeek, lastWeek, older
 }
 
 // searchBar is the Meetings page's search field and what it searches.
@@ -352,7 +386,7 @@ func (a *App) searchSessions() ([]*session.Session, map[string]string) {
 	var found []*session.Session
 	snippets := map[string]string{}
 	for _, s := range a.listed() {
-		name := strings.ToLower(sessionTitle(s) + " " + sessionWhen(s))
+		name := strings.ToLower(sessionTitle(s) + " " + sessionWhen(s) + " " + speakerSearchNames(a.sessionNames(s)))
 		var text string
 		if a.searchDeep && s.Meta.State == session.Ready {
 			text = a.lowerTranscript(s)
@@ -468,7 +502,8 @@ func (a *App) recordingRows(list []*session.Session, scope string, snippets map[
 		glyph, spinning := a.meetingRowIcon(s)
 		rows = append(rows, ui.RecordingRow{
 			ID: scope + ":" + s.Meta.ID, Glyph: glyph, Live: a.rec != nil && a.rec.sess.Dir == s.Dir, Spinning: spinning,
-			Title: sessionTitle(s), Facts: a.facts(s), Snippet: snippet, Trailing: a.stateText(s),
+			Title: sessionTitle(s), Facts: a.factsBase(s), SpeakersLabel: a.speakersLabel(s), SpeakerNames: a.namedSpeakers(s),
+			Snippet: snippet, Trailing: a.stateText(s),
 			OnClick: func() {
 				if a.isRecording(s) {
 					a.openNotes(s) // the running meeting: straight to its title or notes
@@ -478,7 +513,7 @@ func (a *App) recordingRows(list []*session.Session, scope string, snippets map[
 			},
 		})
 	}
-	return ui.Card{Gap: 0, Items: rows}
+	return ui.Card{Gap: 0, Pad: ui.ListCardPad, Items: rows}
 }
 
 // hasNotes reports whether meeting s has non-empty notes (in memory or on disk).
@@ -535,18 +570,69 @@ func (a *App) meetingRowIcon(s *session.Session) (glyph string, spinning bool) {
 	return ui.GlyphFileSignal, false
 }
 
-// facts is a recording's when, length, words and speakers.
+// facts is a recording's when, words and speakers.
 func (a *App) facts(s *session.Session) string {
+	base := a.factsBase(s)
+	if sp := a.speakersLabel(s); sp != "" {
+		return base + " · " + sp
+	}
+	return base
+}
+
+func (a *App) factsBase(s *session.Session) string {
 	parts := []string{sessionWhen(s)}
 	if s.Meta.State == session.Ready {
 		if w := a.wordCount(s); w > 0 {
 			parts = append(parts, plural(w, "word"))
 		}
-		if n := a.speakerCount(s); n > 1 {
-			parts = append(parts, plural(n, "speaker"))
-		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+func (a *App) speakersLabel(s *session.Session) string {
+	if s.Meta.State != session.Ready {
+		return ""
+	}
+	if n := a.speakerCount(s); n > 1 {
+		return plural(n, "speaker")
+	}
+	return ""
+}
+
+// namedSpeakers lists resolved/named speakers in s (skipping unnamed default
+// slots) for the Meetings overview hover preview.
+func (a *App) namedSpeakers(s *session.Session) []string {
+	if s.Meta.State != session.Ready {
+		return nil
+	}
+	names := a.sessionNames(s)
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			return
+		}
+		k := strings.ToLower(v)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, v)
+	}
+	for _, sp := range a.speakers(s) {
+		switch {
+		case sp.Track == transcript.Me && sp.Speaker == 0:
+			add(names.Me)
+		case sp.Track == transcript.Me:
+			add(names.MeSpeakers[sp.Speaker])
+		case sp.Speaker == 0:
+			add(names.Them)
+		default:
+			add(names.Speakers[sp.Speaker])
+		}
+	}
+	return out
 }
 
 // speakerCount counts Me and Them's speakers (Them as one undiarized).
@@ -665,21 +751,79 @@ func (a *App) filesCard(s *session.Session) ui.Node {
 	return ui.Card{Gap: 2, Items: rows}
 }
 
-// sessionActions are a recording's top actions: Copy (the summary) and Open folder.
+// sessionActions are a recording's top actions: Copy menu (summary, notes,
+// transcript variants) and Open folder.
 func (a *App) sessionActions(s *session.Session) ui.Node {
 	var btns []ui.Node
-	if s.Meta.State == session.Ready {
+	ready := s.Meta.State == session.Ready
+	hasSummary := a.hasSummary(s)
+	hasNotes := a.hasNotes(s)
+	if hasSummary || hasNotes || ready {
 		id := s.Meta.ID
-		hasSummary := a.summaryFor(s) != nil
 		label := "Copy"
 		if a.copied == "session:copy:"+id && time.Since(a.copiedAt) < copiedFor {
 			label = "Copied"
 		}
-		btns = append(btns, ui.Button{ID: "session:copy", Label: label, Glyph: ui.GlyphCopy, Primary: hasSummary, Disabled: !hasSummary,
-			OnClick: func() { a.copySummary(id, true, "session:copy:"+id) }})
+		btns = append(btns, ui.MenuButton{
+			ID:       "session:copy",
+			Label:    label,
+			Glyph:    ui.GlyphCopy,
+			Primary:  hasSummary,
+			Chevron:  true,
+			Open:     a.copyMenuOpen,
+			OnToggle: func() { a.copyMenuOpen = !a.copyMenuOpen; a.invalidate() },
+			OnClose:  func() { a.copyMenuOpen = false; a.invalidate() },
+			Items:    a.copyMenuOptions(s, hasSummary, hasNotes, ready),
+		})
 	}
 	btns = append(btns, ui.Button{ID: "session:folder", Label: "Open folder", Glyph: ui.GlyphFolder, OnClick: func() { openFolder(s.Dir) }})
 	return ui.HStack{Gap: 8, Items: btns}
+}
+
+func (a *App) copyMenuOptions(s *session.Session, hasSummary, hasNotes, ready bool) []ui.MenuOption {
+	id := s.Meta.ID
+	key := "session:copy:" + id
+	closeAndCopy := func(fn func()) func() {
+		return func() {
+			a.copyMenuOpen = false
+			fn()
+		}
+	}
+	var items []ui.MenuOption
+	if hasSummary {
+		items = append(items,
+			ui.MenuOption{Label: "Summary", Heading: true},
+			ui.MenuOption{ID: "summary:md", Glyph: ui.GlyphFileTextAI, Label: "Markdown",
+				OnClick: closeAndCopy(func() { a.copySummary(id, true, key) })},
+			ui.MenuOption{ID: "summary:text", Glyph: ui.GlyphArticle, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copySummary(id, false, key) })},
+		)
+	}
+	if hasNotes {
+		if len(items) > 0 {
+			items = append(items, ui.MenuOption{Divider: true})
+		}
+		items = append(items,
+			ui.MenuOption{Label: "Notes", Heading: true},
+			ui.MenuOption{ID: "notes:md", Glyph: ui.GlyphArticle, Label: "Markdown",
+				OnClick: closeAndCopy(func() { a.copyNotesAs(id, true, key) })},
+			ui.MenuOption{ID: "notes:text", Glyph: ui.GlyphCopy, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copyNotesAs(id, false, key) })},
+		)
+	}
+	if ready {
+		if len(items) > 0 {
+			items = append(items, ui.MenuOption{Divider: true})
+		}
+		items = append(items,
+			ui.MenuOption{Label: "Transcript", Heading: true},
+			ui.MenuOption{ID: "transcript:text", Glyph: ui.GlyphFileSignal, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copyTranscriptAs(s, false, key) })},
+			ui.MenuOption{ID: "transcript:md", Glyph: ui.GlyphArticle, Label: "Markdown",
+				OnClick: closeAndCopy(func() { a.copyTranscriptAs(s, true, key) })},
+		)
+	}
+	return items
 }
 
 // transcriptLinks are the actions beside the Transcript caption: Transcribe
@@ -801,11 +945,11 @@ func (a *App) paragraphs(s *session.Session) []transcript.Paragraph {
 	if p, ok := a.paraCache[s.Meta.ID]; ok {
 		return p
 	}
-	segs, err := s.Segments()
+	segs, err := s.TrimmedSegments()
 	if err != nil {
 		return nil
 	}
-	p := transcript.Paragraphs(segs, s.Names(), 3*time.Second)
+	p := transcript.Paragraphs(segs, a.sessionNames(s), 3*time.Second)
 	a.paraCache[s.Meta.ID] = p
 	return p
 }

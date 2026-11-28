@@ -97,6 +97,9 @@ type Hit struct {
 	// editor marks a multi-line editor (Ctx.Editor): a click focuses it
 	// and goes to its Press, under an I-beam.
 	editor bool
+	// ibeam marks a single-line TextField hit area that shows an I-beam cursor
+	// without entering multi-paragraph text selection on mouse-down.
+	ibeam bool
 }
 
 // clickable reports whether the hit does something on a click (a hover
@@ -111,6 +114,9 @@ type ScrollArea struct {
 	// View is the part where content is seen (under a caption bar, above
 	// a docked bar): selecting text near its edges scrolls. Zero: R.
 	View RectF
+	// Step overrides the default scrollStep (in logical px per wheel notch)
+	// when > 0.
+	Step float32
 }
 
 // Anchor is a subheading's label and window-coordinate Y recorded during a
@@ -127,11 +133,13 @@ type Ctx struct {
 	Now   time.Time
 	// Interaction state, kept by the window between passes.
 	Hover, Pressed string
+	HoverSince     time.Time
 	Scroll         map[string]float32
 	// ScrollTo smoothly scrolls a scroll area to a target offset; SetScroll
 	// jumps immediately and cancels any running smooth scroll (dragging).
-	ScrollTo  func(id string, to float32)
-	SetScroll func(id string, to float32)
+	ScrollTo    func(id string, to float32)
+	SetScroll   func(id string, to float32)
+	nextRepaint time.Duration
 	// Buttons holds live per-button morph state (nil in static renders).
 	Buttons *ButtonAnims
 
@@ -164,6 +172,8 @@ type Ctx struct {
 	// click on a field starts editing it (nil where nothing can be typed).
 	Edit      *Editing
 	StartEdit func(id, value string, maxLen int)
+	PlaceEdit func(id, value string, maxLen, caret int)
+	ClearEdit func()
 	inputs    []input
 	wantEdit  *input // a field asking to be edited as it is shown
 
@@ -251,6 +261,17 @@ func NewCtx(scale float32, m Metrics, now time.Time, hover, pressed string, scro
 
 // Px scales logical pixels to device pixels, rounded.
 func (c *Ctx) Px(v float32) float32 { return float32(math.Round(float64(v * c.Scale))) }
+
+// RepaintAfter asks the window to schedule a single repaint after d (used
+// for delayed hover popovers without spinning an animation timer).
+func (c *Ctx) RepaintAfter(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if c.nextRepaint == 0 || d < c.nextRepaint {
+		c.nextRepaint = d
+	}
+}
 
 // F scales a font.
 func (c *Ctx) F(f Font) Font { f.Size *= c.Scale; return f }
@@ -343,6 +364,18 @@ func (c *Ctx) ClickAt(id string, r RectF, fn func(x, y float32)) {
 		}
 	}
 	c.hits = append(c.hits, Hit{ID: id, R: r, OnClickAt: fn})
+}
+
+// ClickField makes r clickable under an I-beam cursor, running onClickAt for
+// pointer clicks and keeping onClick for programmatic test callers.
+func (c *Ctx) ClickField(id string, r RectF, onClick func(), onClickAt func(x, y float32)) {
+	if len(c.clips) > 0 {
+		r = r.Intersect(c.clips[len(c.clips)-1])
+		if r.W() <= 0 || r.H() <= 0 {
+			return
+		}
+	}
+	c.hits = append(c.hits, Hit{ID: id, R: r, OnClick: onClick, OnClickAt: onClickAt, ibeam: true})
 }
 
 // Drag makes r a target that follows the pointer while the button is held

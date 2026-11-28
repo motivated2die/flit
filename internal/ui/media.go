@@ -75,17 +75,19 @@ func (r CaptionRow) Layout(c *Ctx, x, y, w float32) float32 {
 // row. Every line ends at the same right edge, so the row reads as one
 // column. NoIcon leaves the icon out (the tray panel).
 type RecordingRow struct {
-	ID       string
-	Glyph    string // icon name (defaults to GlyphArticle)
-	Live     bool
-	Spinning bool // animated loading spinner instead of a static icon
-	Title    string
-	Facts    string
-	Snippet  string
-	Trailing string
-	NoIcon   bool
-	Actions  []Node // Sized, the last one rightmost; instead of the chevron
-	OnClick  func()
+	ID            string
+	Glyph         string // icon name (defaults to GlyphArticle)
+	Live          bool
+	Spinning      bool // animated loading spinner instead of a static icon
+	Title         string
+	Facts         string
+	SpeakersLabel string   // optional "4 speakers" segment appended on facts line
+	SpeakerNames  []string // named speakers shown in hover popover after 700ms
+	Snippet       string
+	Trailing      string
+	NoIcon        bool
+	Actions       []Node // Sized, the last one rightmost; instead of the chevron
+	OnClick       func()
 }
 
 // Row geometry (logical pixels). Recording and meeting rows share an icon
@@ -182,6 +184,29 @@ func (l RecordingRow) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	pulse := float32(Pulse(time.Duration(c.Now.UnixNano()), notchPulse))
 	spinAngle := float32(2 * math.Pi * float64(c.Now.UnixNano()%int64(time.Second)) / float64(time.Second))
+	ly := titleLine.B
+	factsFont := c.F(fontSmall)
+	factsText := l.Facts
+	var spkR RectF
+	spkHover := false
+	if l.SpeakersLabel != "" {
+		if factsText != "" {
+			factsText += " · "
+		}
+		fw := c.M.TextWidth(factsText, factsFont)
+		sw := c.M.TextWidth(l.SpeakersLabel, factsFont)
+		sl := min(right, tx+fw)
+		sr := min(right, sl+sw)
+		if sr > sl {
+			spkR = RectF{sl, ly, sr, ly + c.Px(rowSmallH)}
+		}
+		if len(l.SpeakerNames) > 0 && spkR.W() > 0 {
+			spkID := l.ID + ":speakers"
+			c.Click(spkID, spkR, l.OnClick)
+			spkHover = c.Hover == spkID
+		}
+	}
+
 	c.ops[slot] = func(cv Canvas) {
 		if hover {
 			cv.RoundRect(r, c.Px(8), col(ColCardHover))
@@ -214,14 +239,77 @@ func (l RecordingRow) Layout(c *Ctx, x, y, w float32) float32 {
 			}
 			DrawIcon(cv, GlyphChevron, chev, c.Px(14), gc)
 		}
-		ly := titleLine.B
-		cv.Text(l.Facts, RectF{tx, ly, right, ly + c.Px(rowSmallH)}, c.F(fontSmall), col(ColMuted))
+		cv.Text(factsText, RectF{tx, ly, right, ly + c.Px(rowSmallH)}, factsFont, col(ColMuted))
+		if l.SpeakersLabel != "" && spkR.W() > 0 {
+			sc := col(ColMuted)
+			if spkHover {
+				sc = col(ColText)
+			}
+			cv.Text(l.SpeakersLabel, spkR, factsFont, sc)
+		}
 		if l.Snippet != "" {
-			ly += c.Px(rowSmallH + 2)
-			cv.Text(l.Snippet, RectF{tx, ly, right, ly + c.Px(rowSmallH)}, c.F(fontSmall), col(ColFaint))
+			snY := ly + c.Px(rowSmallH+2)
+			cv.Text(l.Snippet, RectF{tx, snY, right, snY + c.Px(rowSmallH)}, factsFont, col(ColFaint))
+		}
+	}
+
+	if spkHover && len(l.SpeakerNames) > 0 {
+		const spkHoverDelay = 700 * time.Millisecond
+		elapsed := time.Duration(0)
+		if !c.HoverSince.IsZero() {
+			elapsed = c.Now.Sub(c.HoverSince)
+		}
+		if elapsed < spkHoverDelay {
+			c.RepaintAfter(spkHoverDelay - elapsed)
+		} else {
+			id := l.ID
+			names := l.SpeakerNames
+			clip := c.ClipRect()
+			c.Overlay(func(oc *Ctx) {
+				layoutSpeakersPopover(oc, id, spkR, clip, names)
+			})
 		}
 	}
 	return h
+}
+
+func layoutSpeakersPopover(c *Ctx, rowID string, anchor, clip RectF, names []string) {
+	padX := c.Px(12)
+	padY := c.Px(10)
+	headH := c.Px(18)
+	rowH := c.Px(22)
+	fCap := c.F(fontCaption)
+	fName := c.F(fontSmall)
+
+	popW := c.Px(170)
+	for _, nm := range names {
+		nw := c.M.TextWidth(nm, fName) + c.Px(26) + 2*padX
+		popW = max(popW, min(c.Px(280), nw))
+	}
+	popH := 2*padY + headH + float32(len(names))*rowH
+	popL := anchor.L
+	if clip.R > 0 && clip.R < 1e5 && popL+popW > clip.R-c.Px(16) {
+		popL = max(c.Px(16), clip.R-c.Px(16)-popW)
+	}
+	popT := anchor.B + c.Px(4)
+	popR := RectF{popL, popT, popL + popW, popT + popH}
+	rad := c.Px(10)
+	if rowID != "" {
+		c.AddScroll(ScrollArea{ID: rowID + ":speakers:scroll", R: popR, Max: 0})
+	}
+
+	c.Draw(func(cv Canvas) {
+		DrawPopoverSurface(cv, popR, rad, c.Scale)
+		cy := popT + padY
+		cv.Text("SPEAKERS", RectF{popL + padX, cy, popL + popW - padX, cy + headH}, fCap, col(ColFaint))
+		cy += headH
+		for _, nm := range names {
+			ico := RectF{popL + padX, cy, popL + padX + c.Px(14), cy + rowH}
+			DrawIcon(cv, GlyphUser, ico, c.Px(13), col(ColMuted))
+			cv.Text(nm, RectF{ico.R + c.Px(6), cy, popL + popW - padX, cy + rowH}, fName, col(ColText))
+			cy += rowH
+		}
+	})
 }
 
 // BrandLink is flit's mark and name with a line under it, clickable as a
@@ -305,7 +393,8 @@ func (b RoundButton) Layout(c *Ctx, x, y, w float32) float32 {
 }
 
 // PlayerBar is the audio player: play/pause, a bar showing where playback
-// is (click to jump there, or drag the knob along it), and the time.
+// is (click to jump there, or drag the knob along it), optional draggable trim
+// handles at both ends of the bar, and the time.
 type PlayerBar struct {
 	ID       string
 	Playing  bool
@@ -316,6 +405,12 @@ type PlayerBar struct {
 	// false), then says where it was let go (done true): the place to
 	// play from. Pos shows where the pointer is meanwhile.
 	OnScrub func(fraction float32, done bool)
+	// TrimStart and TrimEnd mark the active trimmed range (0 = untrimmed at
+	// that end). When OnTrim is set, small draggable handles appear at both
+	// ends on hover (and stay visible while trimmed or dragged), calling
+	// OnTrim while dragging (done false) and on release (done true).
+	TrimStart, TrimEnd time.Duration
+	OnTrim             func(start, end time.Duration, done bool)
 }
 
 func (p PlayerBar) Layout(c *Ctx, x, y, w float32) float32 {
@@ -340,34 +435,152 @@ func (p PlayerBar) Layout(c *Ctx, x, y, w float32) float32 {
 	if p.Len > 0 {
 		frac = max(0, min(1, float32(p.Pos)/float32(p.Len)))
 	}
-	hover := c.Hover == p.ID+":bar" || c.Pressed == p.ID+":bar"
+	t0, t1 := float32(0), float32(1)
+	if p.Len > 0 {
+		if p.TrimStart > 0 {
+			t0 = max(0, min(1, float32(p.TrimStart)/float32(p.Len)))
+		}
+		if p.TrimEnd > 0 && p.TrimEnd < p.Len {
+			t1 = max(t0, min(1, float32(p.TrimEnd)/float32(p.Len)))
+		}
+	}
+	trimmed := t0 > 0 || t1 < 1
+	x0 := bar.L + bar.W()*t0
+	x1 := bar.L + bar.W()*t1
+
+	barID := p.ID + ":bar"
+	startID := p.ID + ":trim-start"
+	endID := p.ID + ":trim-end"
+	hoverBar := c.Hover == barID || c.Pressed == barID
+	hoverStart := c.Hover == startID || c.Pressed == startID
+	hoverEnd := c.Hover == endID || c.Pressed == endID
+	showHandles := p.OnTrim != nil && p.Len > 0 && (hoverBar || hoverStart || hoverEnd)
+
 	hit := RectF{bar.L - c.Px(6), y, bar.R + c.Px(6), y + h} // the knob's reach at both ends
 	note := p.Note
 	c.Draw(func(cv Canvas) {
-		cv.RoundRect(bar, bar.H()/2, col(ColControl))
+		trackCol := col(ColControl)
+		if trimmed {
+			// Dim excluded outer regions and highlight the active trimmed span.
+			trackCol = RGBA(ColControl, 0.35)
+		}
+		cv.RoundRect(bar, bar.H()/2, trackCol)
+		if trimmed && x1 > x0 {
+			cv.RoundRect(RectF{x0, bar.T, x1, bar.B}, bar.H()/2, RGBA(ColText, 0.24))
+		}
 		fill := bar
 		fill.R = bar.L + bar.W()*frac
 		if fill.W() > 0 {
 			cv.RoundRect(fill, bar.H()/2, col(ColText))
 		}
 		knob := c.Px(5)
-		if hover {
+		if hoverBar {
 			knob = c.Px(7)
 		}
 		cv.Circle(fill.R, (bar.T+bar.B)/2, knob, col(ColText))
+		if showHandles {
+			midY := (bar.T + bar.B) / 2
+			// Thin vertical line markers appear only on hover/drag to indicate
+			// the trim bounds can be dragged.
+			drawMarker := func(hx float32, active bool) {
+				mw := max(1.5, c.Px(1.5))
+				mh := c.Px(11)
+				mc := RGBA(ColText, 0.55)
+				if active {
+					mw = max(2, c.Px(2.5))
+					mh = c.Px(15)
+					mc = col(ColText)
+				}
+				cv.RoundRect(RectF{hx - mw/2, midY - mh/2, hx + mw/2, midY + mh/2}, mw/2, mc)
+			}
+			drawMarker(x0, hoverStart)
+			drawMarker(x1, hoverEnd)
+		}
 		f := tf
 		f.Right = true
 		cv.Text(timeText, timeR, f, col(ColMuted))
 		if note != "" {
 			cv.Text(note, RectF{bar.L, y + h/2 + c.Px(6), bar.R, y + h}, c.F(fontSmall), col(ColFaint))
 		}
+		// Scrollbar-style timestamp popover above the active trim handle while
+		// hovering or dragging it.
+		if p.OnTrim != nil && p.Len > 0 && (hoverStart || hoverEnd) {
+			hx := x0
+			label := clockOf(p.TrimStart)
+			if hoverEnd {
+				hx = x1
+				endAt := p.TrimEnd
+				if endAt <= 0 || endAt > p.Len {
+					endAt = p.Len
+				}
+				label = clockOf(endAt)
+			}
+			padX := c.Px(8)
+			tipH := c.Px(24)
+			tipW := c.M.TextWidth(label, tf) + 2*padX
+			tipL := max(bar.L-c.Px(4), min(bar.R+c.Px(4)-tipW, hx-tipW/2))
+			tipB := y - c.Px(6)
+			tip := RectF{tipL, tipB - tipH, tipL + tipW, tipB}
+			rad := c.Px(6)
+			edge := max(1, c.Px(1))
+			cv.RoundRect(RectF{tip.L - c.Px(1), tip.T + c.Px(1), tip.R + c.Px(1), tip.B + c.Px(3)}, rad+c.Px(1), ColorF{0, 0, 0, 0.14})
+			cv.RoundRect(tip, rad, col(ColEdge))
+			cv.RoundRect(tip.Inset(edge), rad-edge, col(ColCard))
+			tfc := tf
+			tfc.Center = true
+			cv.Text(label, tip, tfc, col(ColText))
+		}
 	})
 	if p.OnScrub != nil {
-		c.Drag(p.ID+":bar", hit, func(px, _ float32, done bool) {
+		c.Drag(barID, hit, func(px, _ float32, done bool) {
 			p.OnScrub(max(0, min(1, (px-bar.L)/bar.W())), done)
 		})
 	}
+	if p.OnTrim != nil && p.Len > 0 {
+		reach := c.Px(8)
+		snapPx := c.Px(7)
+		playX := bar.L + bar.W()*frac
+		minGap := min(time.Second, p.Len/4)
+		curStart, curEnd := p.TrimStart, p.TrimEnd
+		c.Drag(startID, RectF{x0 - reach, y, x0 + reach, y + h}, func(px, _ float32, done bool) {
+			f := max(0, min(1, (px-bar.L)/bar.W()))
+			ns := time.Duration(float64(p.Len) * float64(f))
+			if f < 0.005 {
+				ns = 0
+			} else if p.Pos > 0 && absF32(px-playX) <= snapPx {
+				ns = p.Pos
+			}
+			limit := p.Len
+			if curEnd > 0 && curEnd < limit {
+				limit = curEnd
+			}
+			if ns > limit-minGap {
+				ns = max(0, limit-minGap)
+			}
+			p.OnTrim(ns, curEnd, done)
+		})
+		c.Drag(endID, RectF{x1 - reach, y, x1 + reach, y + h}, func(px, _ float32, done bool) {
+			f := max(0, min(1, (px-bar.L)/bar.W()))
+			ne := time.Duration(float64(p.Len) * float64(f))
+			if f > 0.995 || ne >= p.Len {
+				ne = 0 // 0 = untrimmed end
+			} else if p.Pos > 0 && p.Pos < p.Len && absF32(px-playX) <= snapPx {
+				ne = p.Pos
+			}
+			if ne > 0 && ne < curStart+minGap {
+				ne = min(p.Len, curStart+minGap)
+			}
+			p.OnTrim(curStart, ne, done)
+		})
+	}
 	return h
+}
+
+func absF32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // clockOf is m:ss or h:mm:ss.

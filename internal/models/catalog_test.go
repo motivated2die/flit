@@ -15,13 +15,17 @@ func TestCatalogEntriesAreComplete(t *testing.T) {
 			t.Errorf("duplicate id %s", m.ID)
 		}
 		seen[m.ID] = true
-		if !hexRe.MatchString(m.SHA256) || !revRe.MatchString(m.Revision) || m.Size <= 0 || m.File == "" || m.License == "" {
+		if !hexRe.MatchString(m.SHA256) || m.Size <= 0 || m.File == "" || m.License == "" {
 			t.Errorf("%s: incomplete pin %+v", m.ID, m)
 		}
 		if m.Role == RoleASR && len(m.Languages) == 0 {
 			t.Errorf("%s: ASR model without languages", m.ID)
 		}
-		if !strings.HasPrefix(m.URL(), "https://huggingface.co/"+m.Repo+"/resolve/"+m.Revision+"/") {
+		if m.DirectURL != "" {
+			if !strings.HasPrefix(m.DirectURL, "https://") || m.URL() != m.DirectURL {
+				t.Errorf("%s: URL %s", m.ID, m.URL())
+			}
+		} else if !revRe.MatchString(m.Revision) || !strings.HasPrefix(m.URL(), "https://huggingface.co/"+m.Repo+"/resolve/"+m.Revision+"/") {
 			t.Errorf("%s: URL %s", m.ID, m.URL())
 		}
 	}

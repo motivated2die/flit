@@ -13,10 +13,11 @@ import (
 type Role string
 
 const (
-	RoleASR     Role = "asr"
-	RoleVAD     Role = "vad"
-	RoleDiarize Role = "diarize"
-	RoleLLM     Role = "llm" // writes summaries
+	RoleASR       Role = "asr"
+	RoleVAD       Role = "vad"
+	RoleDiarize   Role = "diarize"
+	RoleSpeakerID Role = "speakerid" // speaker voiceprints
+	RoleLLM       Role = "llm"       // writes summaries
 )
 
 // Model is one downloadable model file.
@@ -27,6 +28,7 @@ type Model struct {
 	Languages  []string // ISO 639-1; empty for language-independent roles
 	Repo       string   // Hugging Face repository
 	Revision   string   // pinned commit
+	DirectURL  string   // non-Hugging Face direct release URL
 	File       string
 	Size       int64
 	SHA256     string
@@ -38,6 +40,9 @@ type Model struct {
 
 // URL is the model file's pinned download URL.
 func (m Model) URL() string {
+	if m.DirectURL != "" {
+		return m.DirectURL
+	}
 	return fmt.Sprintf("https://huggingface.co/%s/resolve/%s/%s", m.Repo, m.Revision, m.File)
 }
 
@@ -87,6 +92,13 @@ var Catalog = []Model{
 		File: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf", Size: 139310336,
 		SHA256:  "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9",
 		License: "NVIDIA Open Model License",
+	},
+	{
+		ID: "3dspeaker-campplus-en", Name: "3D-Speaker CAM++", Role: RoleSpeakerID,
+		DirectURL: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+		File:      "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", Size: 29596979,
+		SHA256:  "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+		License: "Apache-2.0",
 	},
 
 	// Language models for summaries, lightest first; candidates under

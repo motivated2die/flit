@@ -3,6 +3,7 @@ package ui
 import (
 	"runtime"
 	"testing"
+	"unsafe"
 
 	"github.com/motivated2die/flit/internal/notes"
 )
@@ -128,4 +129,166 @@ func TestFloatWindowHitTestAndSizeLimits(t *testing.T) {
 	// Painting when Build returns nil must not panic.
 	f.Build = func() Node { return nil }
 	f.paint()
+}
+
+func TestFloatWindowSlashPopoverFlipsAboveAndStaysInside(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	f, err := NewFloatWindow("flit notes slash test")
+	if err != nil {
+		t.Skip("no window: ", err)
+	}
+	defer func() {
+		delete(floatByHwnd, f.hwnd)
+		procDestroyWindow.Call(f.hwnd)
+	}()
+
+	var lines string
+	for i := 1; i <= 25; i++ {
+		lines += "line\n"
+	}
+	ed := notes.NewEditor(notes.Parse(lines))
+	last := len(ed.Doc.Blocks) - 1
+	ed.MoveTo(notes.Pos{B: last, O: len(ed.Doc.Blocks[last].Text)}, false)
+	ed.Enter()
+	ed.Type("/")
+
+	changed := 0
+	f.Build = func() Node {
+		return NotesEditor{
+			ID:       "float:1",
+			Ed:       ed,
+			Focus:    true,
+			Toolbar:  true,
+			Pinned:   true,
+			OnPin:    func() {},
+			MinH:     140,
+			OnChange: func() { changed++ },
+		}
+	}
+	f.focus = "float:1"
+	f.scroll[floatScrollID] = 9999
+	f.paint()
+	f.paint()
+
+	cw, ch := f.clientSize()
+	pop, ok := f.last.HitByID("float:1:slash:pop")
+	if !ok {
+		t.Fatal("missing float:1:slash:pop hit in FloatWindow overlay")
+	}
+	if pop.R.L < 0 || pop.R.T < 0 || pop.R.R > float32(cw) || pop.R.B > float32(ch) {
+		t.Fatalf("slash popover %+v spills outside FloatWindow %dx%d", pop.R, cw, ch)
+	}
+	// Popover sits on top of content / toolbar and reports htClient rather than htCaption.
+	hx, hy := int32((pop.R.L+pop.R.R)/2), int32((pop.R.T+pop.R.B)/2)
+	if got := f.hitTestClient(hx, hy, cw, ch); got != htClient {
+		t.Errorf("hitTestClient inside slash popover (%d,%d) = %d, want htClient (%d)", hx, hy, got, htClient)
+	}
+
+	// Caret near the bottom of the scrolled window flips the popover upward
+	// rather than pinning flush to the bottom margin.
+	if pop.R.B >= float32(ch)-f.last.Px(30) {
+		t.Errorf("expected slash popover flipped above bottom caret (B=%.1f, ch=%d)", pop.R.B, ch)
+	}
+
+	// Clicking a visible command inside the popover applies it cleanly.
+	var picked string
+	for _, cmd := range notes.SlashCommands {
+		if h, ok := f.last.HitByID("float:1:slash:" + cmd.ID); ok {
+			top, ok2 := f.last.HitAt((h.R.L+h.R.R)/2, (h.R.T+h.R.B)/2)
+			if !ok2 || top.ID != h.ID {
+				t.Fatalf("top hit at slash item = %+v, want %q", top, h.ID)
+			}
+			picked = cmd.ID
+			top.OnClick()
+			break
+		}
+	}
+	if picked == "" || changed == 0 || len(ed.SlashMatches()) != 0 {
+		t.Fatalf("slash click failed: picked=%q changed=%d remainingMatches=%d", picked, changed, len(ed.SlashMatches()))
+	}
+}
+
+func TestFloatWindowSlashPopoverScrollPriority(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	f, err := NewFloatWindow("flit notes scroll priority test")
+	if err != nil {
+		t.Skip("no window: ", err)
+	}
+	defer func() {
+		f.stopTimers()
+		delete(floatByHwnd, f.hwnd)
+		procDestroyWindow.Call(f.hwnd)
+	}()
+
+	// Compact floating window height so both the float notes container AND the
+	// slash command popover become scrollable.
+	procSetWindowPos.Call(f.hwnd, 0, 100, 100, uintptr(int32(400*f.scale)), uintptr(int32(230*f.scale)), swpNoActivate)
+
+	var lines string
+	for i := 1; i <= 25; i++ {
+		lines += "line\n"
+	}
+	ed := notes.NewEditor(notes.Parse(lines))
+	last := len(ed.Doc.Blocks) - 1
+	ed.MoveTo(notes.Pos{B: last, O: len(ed.Doc.Blocks[last].Text)}, false)
+	ed.Enter()
+	ed.Type("/")
+
+	f.Build = func() Node {
+		return NotesEditor{
+			ID:      "float:1",
+			Ed:      ed,
+			Focus:   true,
+			Toolbar: true,
+			Pinned:  true,
+			OnPin:   func() {},
+			MinH:    140,
+		}
+	}
+	f.focus = "float:1"
+	f.scroll[floatScrollID] = 9999
+	f.paint()
+	f.paint()
+
+	pop, ok := f.last.HitByID("float:1:slash:pop")
+	if !ok {
+		t.Fatal("missing slash popover in compact FloatWindow")
+	}
+	saPop, ok := f.last.ScrollAt((pop.R.L+pop.R.R)/2, (pop.R.T+pop.R.B)/2)
+	if !ok || saPop.ID != "float:1:slash:scroll" || saPop.Max <= 0 {
+		t.Fatalf("ScrollAt inside popover = %+v (ok=%v), want scrollable float:1:slash:scroll", saPop, ok)
+	}
+
+	cw, ch := f.clientSize()
+	// Find client-to-screen origin offset so wmMouseWheel hits exact client coords.
+	var origin point
+	procScreenToClient.Call(f.hwnd, uintptr(unsafe.Pointer(&origin)))
+	wheelAt := func(cx, cy int32, delta int16) {
+		sx, sy := cx-origin.X, cy-origin.Y
+		lp := uintptr(uint16(int16(sx))) | uintptr(uint16(int16(sy)))<<16
+		f.handle(wmMouseWheel, uintptr(uint16(delta))<<16, lp)
+	}
+
+	beforeFloat := f.scroll[floatScrollID]
+	cx, cy := int32((pop.R.L+pop.R.R)/2), int32((pop.R.T+pop.R.B)/2)
+	// Fractional wheel delta inside popover scrolls only the slash popover.
+	wheelAt(cx, cy, -45)
+	if f.scroll["float:1:slash:scroll"] <= 0 {
+		t.Fatalf("expected slash popover to scroll on wheel, got %v", f.scroll["float:1:slash:scroll"])
+	}
+	if f.scroll[floatScrollID] != beforeFloat {
+		t.Fatalf("float background scrolled from %v to %v while pointer was in popover", beforeFloat, f.scroll[floatScrollID])
+	}
+
+	// Wheel outside popover scrolls the underlying floating notes panel.
+	outX := cw - 8
+	if outX <= int32(pop.R.R) {
+		outX = 4
+	}
+	wheelAt(outX, ch-20, 45)
+	if f.scroll[floatScrollID] >= beforeFloat {
+		t.Fatalf("expected float panel to scroll up outside popover (before=%v, after=%v)", beforeFloat, f.scroll[floatScrollID])
+	}
 }

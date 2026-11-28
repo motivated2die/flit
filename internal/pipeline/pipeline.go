@@ -34,6 +34,12 @@ type Diarizer interface {
 	Diarize(ctx context.Context, pcm []float32) ([]SpeakerTurn, error)
 }
 
+// Embedder extracts a fixed-length L2-normalized voiceprint vector from
+// 16 kHz mono PCM speech.
+type Embedder interface {
+	Embed(ctx context.Context, pcm []float32) ([]float32, error)
+}
+
 // SpeakerTurn is a stretch of one speaker's speech, times in milliseconds;
 // speakers are numbered from 1 in order of first appearance.
 type SpeakerTurn struct {

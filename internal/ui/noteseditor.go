@@ -382,6 +382,22 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 			n.OnChange()
 		}
 	}
+	// Draw slash popover if caret is on an active /query.
+	var slashMatches []notes.SlashCommand
+	if focused && !ed.HasSel() {
+		slashMatches = ed.SlashMatches()
+	}
+	if len(slashMatches) > 0 {
+		bi := min(ed.Caret.B, len(geoms)-1)
+		cx, ct, ch := geoms[bi].caret(ed.Caret.O)
+		caretTop, caretBot := ct, ct+ch
+		clip := c.ClipRect()
+		c.Overlay(func(oc *Ctx) {
+			n.slashPopover(oc, cx, caretTop, caretBot, clip, slashMatches, changed)
+		})
+	} else {
+		delete(c.Scroll, n.ID+":slash:scroll")
+	}
 	// vertical moves the caret d lines up or down, aiming at the goal x.
 	// Keys can arrive faster than WM_PAINT rebuilds geoms (e.g. Enter then
 	// Down/Up before a repaint), so ed.Caret.B may be past len(geoms)-1 or
@@ -474,7 +490,21 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 			rev := ed.Rev
 			ctrl := m.Ctrl && !m.Alt // AltGr is Ctrl+Alt: characters, not shortcuts
 			keepGoal := false
+			slashActive := len(ed.SlashMatches()) > 0
 			switch {
+			case (vk == vkUp || vk == vkDown) && !ctrl && !m.Shift && slashActive:
+				if vk == vkUp {
+					ed.MoveSlash(-1)
+				} else {
+					ed.MoveSlash(1)
+				}
+				keepGoal = true
+			case (vk == vkReturn || vk == vkTab) && !ctrl && !m.Shift && slashActive:
+				matches := ed.SlashMatches()
+				sel := max(0, min(len(matches)-1, ed.SlashSel))
+				ed.ApplySlash(matches[sel].ID)
+			case vk == vkEscape && slashActive:
+				ed.DismissSlash()
 			case vk == vkLeft:
 				prevB := ed.Caret.B
 				prevD := -1
@@ -604,6 +634,111 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 		})
 	}
 	return height
+}
+
+func (n NotesEditor) slashPopover(c *Ctx, anchorX, caretTop, caretBot float32, clip RectF, matches []notes.SlashCommand, changed func(int)) {
+	ed := n.Ed
+	pad := c.Px(5)
+	rowH := c.Px(26)
+	popW := c.Px(228)
+
+	sel := max(0, min(len(matches)-1, ed.SlashSel))
+	contentH := float32(len(matches)) * rowH
+	menuR, listH := placePopover(c, anchorX, caretTop, caretBot, popW, contentH, rowH, pad, clip)
+	rad := c.Px(10)
+	maxScroll := max(0, contentH-listH)
+
+	scrollID := n.ID + ":slash:scroll"
+	off := max(0, min(maxScroll, c.Scroll[scrollID]))
+	if ed.SlashReveal {
+		itemTop := float32(sel) * rowH
+		itemBot := itemTop + rowH
+		if itemTop < off {
+			off = itemTop
+		} else if itemBot > off+listH {
+			off = itemBot - listH
+		}
+		off = max(0, min(maxScroll, off))
+		c.Scroll[scrollID] = off
+		if c.SetScroll != nil {
+			c.SetScroll(scrollID, off)
+		}
+		ed.SlashReveal = false
+	} else if maxScroll == 0 {
+		off = 0
+		delete(c.Scroll, scrollID)
+	} else {
+		c.Scroll[scrollID] = off
+	}
+
+	rightInset := pad
+	if maxScroll > 0 {
+		rightInset += c.Px(5)
+	}
+	listR := RectF{menuR.L + pad, menuR.T + pad, menuR.R - rightInset, menuR.B - pad}
+
+	// Register ScrollArea and padding click absorption under item clicks so wheel
+	// events scroll the popover rather than the editor or floating window beneath.
+	c.AddScroll(ScrollArea{ID: scrollID, R: menuR, Max: maxScroll, View: listR, Step: 52})
+	c.Click(n.ID+":slash:pop", menuR, func() {})
+	fRow := c.F(fontBody)
+	fHint := c.F(fontSmall)
+	inPad := c.Px(8)
+
+	type step struct {
+		id   string
+		cmd  notes.SlashCommand
+		r    RectF
+		hitR RectF
+		idx  int
+	}
+	var steps []step
+	for idx, cmd := range matches {
+		top := listR.T + float32(idx)*rowH - off
+		rr := RectF{listR.L, top, listR.R, top + rowH}
+		if hitR := rr.Intersect(listR); hitR.H() > 0 {
+			steps = append(steps, step{id: n.ID + ":slash:" + cmd.ID, cmd: cmd, r: rr, hitR: hitR, idx: idx})
+		}
+	}
+
+	c.Draw(func(cv Canvas) {
+		DrawPopoverSurface(cv, menuR, rad, c.Scale)
+		cv.PushClip(listR)
+		for _, st := range steps {
+			hi := c.Hover == st.id || st.idx == sel
+			if hi {
+				cv.RoundRect(st.r, c.Px(6), col(ColControlHi))
+			}
+			lx := st.r.L + inPad
+			if st.cmd.Glyph != "" {
+				gc := col(ColMuted)
+				if hi {
+					gc = col(ColText)
+				}
+				DrawIcon(cv, st.cmd.Glyph, RectF{lx, st.r.T, lx + c.Px(15), st.r.B}, c.Px(14), gc)
+				lx += c.Px(21)
+			}
+			rx := st.r.R - inPad
+			if st.cmd.Hint != "" {
+				dw := c.M.TextWidth(st.cmd.Hint, fHint) + c.Px(8)
+				cv.Text(st.cmd.Hint, RectF{rx - dw, st.r.T, rx, st.r.B}, fHint, col(ColFaint))
+				rx -= dw
+			}
+			cv.Text(st.cmd.Name, RectF{lx, st.r.T, rx, st.r.B}, fRow, col(ColText))
+		}
+		cv.PopClip()
+		drawPopoverScrollThumb(cv, c, menuR, pad, off, listH, contentH)
+	})
+
+	for _, st := range steps {
+		st := st
+		c.Click(st.id, st.hitR, func() {
+			rev := ed.Rev
+			ed.ApplySlash(st.cmd.ID)
+			ed.Reveal = true
+			changed(rev)
+		})
+	}
 }
 
 // toolbar draws the formatting buttons inside a full-width swim lane inside

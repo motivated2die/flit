@@ -185,6 +185,7 @@ func (f *FloatWindow) layoutContent(c *Ctx, w, h float32) {
 			MaxScroll:  maxScroll,
 		})
 	}
+	c.FlushOverlays()
 }
 
 // ShowNear brings the floating window up on top of other windows with a

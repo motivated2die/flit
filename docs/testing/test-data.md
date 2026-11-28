@@ -18,6 +18,17 @@ Built by `go run ./cmd/flitdev testdata` into `testdata/meetings/` (git-ignored,
 | `ami-IS1009a-5min` | 5:00 | English | 4 | same, minutes 0:50–5:50 |
 | `de-synth-4spk` | 5:22 | German | 4 (1 Me, 3 Them) | me, them, mix, me-bleed |
 
+### Cross-meeting speaker identity sets (`flitdev speaker-data`)
+
+Built by `go run ./cmd/flitdev speaker-data` into `testdata/meetings/` for cross-recording speaker fingerprinting benchmarks (`go run ./cmd/flitdev speaker-bench`):
+
+| Meeting | Length | Language | Speakers | Purpose |
+|---|---:|---|---|---|
+| `ami-IS1009b`, `c`, `d` | 30–34 min each | English | same 4 as `IS1009a` (`FIE088`, `FIO087`, `FIO084`, `FIO089`) | Real cross-meeting genuine trials |
+| `ami-ES2004a`, `b` | 17:29 / 39:05 | English | 4 unseen speakers (`MEO015`, `FEE013`, `MEE014`, `FEE016`) | Second series + same-gender impostors |
+| `de-synth-4spk-b` | 4:49 | German | same 4 as `de-synth-4spk` (held-out MLS utterances 5–9) | Cross-recording German genuine trials |
+| `de-synth-impostors` | 5:13 | German | 4 unseen MLS German speakers | Cross-recording German impostors |
+
 Each folder: `meeting.json` (source, license, attribution, speakers with their track and label, reference segments with text and times), the WAVs (16 kHz mono 16-bit) and `reference.rttm`. Read with `internal/eval`.
 
 ### AMI IS1009a

@@ -29,6 +29,7 @@ type host struct {
 	buttons ButtonAnims
 
 	hover, pressed string
+	hoverSince     time.Time
 	scroll         map[string]float32
 	// Smooth scrolling: critically-damped spring target and velocity per
 	// moving scroll area, and when the last step ran.
@@ -57,8 +58,9 @@ type host struct {
 	clickY       float32
 	clickTouched bool     // the pointer moved off the click since (a drag)
 	edit         *Editing // the text field being typed in
-	hand         bool     // the hovered hit is clickable
-	surrogate    uint16   // the first half of a character outside the BMP
+	editClickAt  time.Time
+	hand         bool   // the hovered hit is clickable
+	surrogate    uint16 // the first half of a character outside the BMP
 	// focus is the multi-line editor with the keyboard ("" none); edDrag:
 	// the button is down in it, selecting; goalX: where Up/Down aim.
 	focus  string
@@ -99,6 +101,7 @@ const (
 	vkDelete        = 0x2E
 	srcCopy         = 0x00CC0020
 	timerAnimate    = 2
+	timerHover      = 3
 	selEdge         = 28 // px (logical) from the view's edge where selecting scrolls
 	// scrollSpringOmega is the angular frequency (rad/s) of the critically-damped
 	// smooth-scroll spring: smooth ramp-up, velocity-preserving retargeting on
@@ -219,6 +222,7 @@ func (h *host) paint() {
 		}
 	}
 	c := NewCtx(h.scale, h.metrics, time.Now(), h.hover, h.pressed, h.scroll)
+	c.HoverSince = h.hoverSince
 	c.ScrollTo = h.scrollSmoothly
 	c.SetScroll = func(id string, to float32) {
 		delete(h.scrollTo, id)
@@ -229,11 +233,21 @@ func (h *host) paint() {
 		h.scroll[id] = to
 		h.Invalidate()
 	}
-	c.Edit, c.StartEdit = h.edit, h.startEdit
+	c.Edit, c.StartEdit, c.PlaceEdit = h.edit, h.startEdit, h.placeEdit
+	c.ClearEdit = func() {
+		h.edit = nil
+		h.Invalidate()
+	}
 	c.Sel = h.sel
 	c.Focus = h.focus
 	c.Buttons = &h.buttons
 	h.layout(c, float32(cw), float32(ch))
+	if c.nextRepaint > 0 {
+		ms := max(16, uint(c.nextRepaint.Milliseconds()))
+		procSetTimer.Call(h.hwnd, timerHover, uintptr(ms), 0)
+	} else {
+		procKillTimer.Call(h.hwnd, timerHover)
+	}
 	h.buttons.prune()
 	if h.focusScrollPending {
 		h.focusScrollDelta = h.scroll[h.focusScrollID] - h.focusScrollFrom
@@ -509,7 +523,13 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		h.Invalidate()
 		return 0, true
 	case wmTimer:
-		if wp == timerAnimate && !h.ripple.armed() && !h.ripple.ready() {
+		switch wp {
+		case timerAnimate:
+			if !h.ripple.armed() && !h.ripple.ready() {
+				h.Invalidate()
+			}
+		case timerHover:
+			procKillTimer.Call(h.hwnd, timerHover)
 			h.Invalidate()
 		}
 		return 0, true
@@ -532,11 +552,13 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		id, hand, ibeam := "", false, false
 		if hit, ok := h.hitAt(lp); ok {
-			id, hand, ibeam = hit.ID, hit.clickable(), hit.text || hit.editor
+			id, hand, ibeam = hit.ID, hit.clickable(), hit.text || hit.editor || hit.ibeam
 		}
 		h.hand, h.ibeam = hand, ibeam
 		if id != h.hover {
 			h.hover = id
+			h.hoverSince = time.Now()
+			procKillTimer.Call(h.hwnd, timerHover)
 			tme := struct {
 				Size, Flags uint32
 				Track       uintptr
@@ -550,6 +572,8 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmMouseLeave:
 		if h.hover != "" {
 			h.hover = ""
+			h.hoverSince = time.Time{}
+			procKillTimer.Call(h.hwnd, timerHover)
 			h.Invalidate()
 		}
 		return 0, true
@@ -571,7 +595,7 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 			}
 		}
 		if h.edit != nil {
-			if hit, ok := h.hitAt(lp); !ok || hit.ID != h.edit.ID {
+			if hit, ok := h.hitAt(lp); !ok || (hit.ID != h.edit.ID && !strings.HasPrefix(hit.ID, h.edit.ID+":")) {
 				h.CommitEdit() // clicking elsewhere saves
 			}
 		}
@@ -650,11 +674,18 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		procScreenToClient.Call(h.hwnd, uintptr(unsafe.Pointer(&pt)))
 		if h.last != nil && delta != 0 {
 			if a, ok := h.last.ScrollAt(float32(pt.X), float32(pt.Y)); ok {
+				if a.Max <= 0 {
+					return 0, true
+				}
+				step := float32(scrollStep)
+				if a.Step > 0 {
+					step = a.Step
+				}
 				if abs32(delta) < 120 {
 					// Precision touchpad or hi-res free-spin wheel: OS already
 					// delivers high-frequency smooth deltas, so apply directly
 					// without adding easing lag.
-					to := max(0, min(a.Max, h.scroll[a.ID]-delta/120*scrollStep*h.scale))
+					to := max(0, min(a.Max, h.scroll[a.ID]-delta/120*step*h.scale))
 					delete(h.scrollTo, a.ID)
 					delete(h.scrollVel, a.ID)
 					if len(h.scrollTo) == 0 {
@@ -671,7 +702,7 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 					if !moving {
 						from = h.scroll[a.ID]
 					}
-					h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*scrollStep*h.scale)))
+					h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*step*h.scale)))
 				}
 			}
 		}
@@ -705,17 +736,50 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 			h.commitTab(keyDown(vkShift))
 			return 0, true
 		}
+		ctrl := keyDown(vkControl) && !keyDown(vkMenu)
 		switch wp {
 		case vkLeft:
-			e.Move(e.Caret - 1)
+			if ctrl {
+				e.MoveWordLeft()
+			} else {
+				e.Move(e.Caret - 1)
+			}
 		case vkRight:
-			e.Move(e.Caret + 1)
+			if ctrl {
+				e.MoveWordRight()
+			} else {
+				e.Move(e.Caret + 1)
+			}
+		case vkUp, vkDown:
+			if h.last != nil {
+				if sfn := h.last.suggester(e.ID); sfn != nil {
+					items := sfn(string(e.Text))
+					if n := min(len(items), 6); n > 0 {
+						if wp == vkDown {
+							e.Sel = (e.Sel + 1) % n
+						} else if e.Sel <= 0 {
+							e.Sel = n - 1
+						} else {
+							e.Sel--
+						}
+						e.Since = time.Now()
+						h.Invalidate()
+						return 0, true
+					}
+				}
+			}
+			return 0, false
 		case vkHome:
 			e.Move(0)
 		case vkEnd:
 			e.Move(len(e.Text))
 		case vkDelete:
-			e.Delete()
+			if ctrl {
+				e.DeleteWord()
+			} else {
+				e.Delete()
+			}
+			e.Sel = -1
 		default:
 			return 0, false // characters arrive as WM_CHAR
 		}
@@ -1028,7 +1092,37 @@ func (h *host) startEdit(id, value string, maxLen int) {
 	}
 	h.setFocus("") // a field takes the keyboard from an editor
 	text := []rune(value)
-	h.edit = &Editing{ID: id, Text: text, Caret: len(text), All: len(text) > 0, Since: time.Now(), Max: maxLen, Orig: value}
+	h.edit = &Editing{ID: id, Text: text, Caret: len(text), All: len(text) > 0, Since: time.Now(), Max: maxLen, Orig: value, Sel: -1}
+	h.editClickAt = time.Time{}
+	h.Invalidate()
+}
+
+// placeEdit puts the caret at rune position caret inside field id (starting
+// editing if needed; a rapid second click selects all text).
+func (h *host) placeEdit(id, value string, maxLen, caret int) {
+	now := time.Now()
+	if h.edit != nil && h.edit.ID == id {
+		dt, _, _ := procGetDoubleClickTime.Call()
+		if !h.editClickAt.IsZero() && now.Sub(h.editClickAt) <= time.Duration(dt)*time.Millisecond {
+			h.edit.All = len(h.edit.Text) > 0
+			h.edit.Caret = len(h.edit.Text)
+			h.editClickAt = time.Time{}
+		} else {
+			h.edit.Move(caret)
+			h.editClickAt = now
+		}
+		h.edit.Since = now
+		h.Invalidate()
+		return
+	}
+	if h.edit != nil {
+		h.CommitEdit()
+	}
+	h.setFocus("")
+	text := []rune(value)
+	pos := max(0, min(len(text), caret))
+	h.edit = &Editing{ID: id, Text: text, Caret: pos, All: false, Since: now, Max: maxLen, Orig: value, Sel: -1}
+	h.editClickAt = now
 	h.Invalidate()
 }
 
@@ -1213,13 +1307,40 @@ func (h *host) typed(u uint16) {
 	e := h.edit
 	switch {
 	case u == 0x0D: // Enter
+		if e.Sel >= 0 && h.last != nil {
+			if sfn := h.last.suggester(e.ID); sfn != nil {
+				items := sfn(string(e.Text))
+				if e.Sel < len(items) {
+					item := items[e.Sel]
+					if item.OnSelect != nil {
+						next := h.last.nextOf(e.ID)
+						h.edit = nil
+						h.Invalidate()
+						item.OnSelect()
+						if next != "" {
+							h.focusAfterCommit(next)
+						}
+						return
+					}
+					e.Text = []rune(item.Label)
+					e.Caret = len(e.Text)
+					e.All = false
+				}
+			}
+		}
 		h.commitToNext()
 		return
 	case u == 0x1B: // Esc
 		h.CancelEdit()
 		return
+	case u == 0x7F: // Ctrl+Backspace arrives as ASCII DEL in WM_CHAR on Windows
+		e.BackspaceWord()
 	case u == 0x08: // Backspace
-		e.Backspace()
+		if keyDown(vkControl) && !keyDown(vkMenu) {
+			e.BackspaceWord()
+		} else {
+			e.Backspace()
+		}
 	case u == 0x01: // Ctrl+A
 		e.All = len(e.Text) > 0
 	case u == 0x16: // Ctrl+V
@@ -1241,6 +1362,7 @@ func (h *host) typed(u uint16) {
 	default:
 		return // other control keys
 	}
+	e.Sel = -1
 	e.Since = time.Now()
 	h.Invalidate()
 	h.changed()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/motivated2die/flit/internal/engine/tcpp"
 	"github.com/motivated2die/flit/internal/pipeline"
+	"github.com/motivated2die/flit/internal/speakerid"
 )
 
 // RunWorker is the worker process's main: it serves requests from stdin
@@ -72,6 +73,7 @@ type tcppBackend struct {
 	spec     LoadSpec
 	diar     *tcpp.Model
 	diarSess *tcpp.Diarizer
+	embedder *speakerid.Embedder
 	info     Info
 }
 
@@ -200,6 +202,26 @@ func (b *tcppBackend) Diarize(pcm []float32) ([]pipeline.SpeakerTurn, error) {
 		out[i] = pipeline.SpeakerTurn{T0: t.T0, T1: t.T1, Speaker: t.Speaker}
 	}
 	return out, nil
+}
+
+// Embed loads the sherpa-onnx speaker embedding model on first use and extracts
+// an L2-normalized embedding from 16 kHz mono PCM speech.
+func (b *tcppBackend) Embed(pcm []float32) ([]float32, error) {
+	if b.embedder == nil {
+		if b.spec.EmbedEngineDir == "" || b.spec.EmbedModel == "" {
+			return nil, errors.New("no speaker embedding model")
+		}
+		threads := b.spec.Threads
+		if threads <= 0 {
+			threads = 2
+		}
+		e, err := speakerid.OpenEmbedder(b.spec.EmbedEngineDir, b.spec.EmbedModel, threads)
+		if err != nil {
+			return nil, fmt.Errorf("speaker embedding model: %w", err)
+		}
+		b.embedder = e
+	}
+	return b.embedder.Embed(pcm, pipeline.Rate)
 }
 
 type statusErr struct {

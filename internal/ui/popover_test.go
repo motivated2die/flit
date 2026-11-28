@@ -93,3 +93,253 @@ func TestCalendarBadgePopoverLayoutAndClicks(t *testing.T) {
 		t.Fatalf("unlink action callback did not fire")
 	}
 }
+
+func TestMenuButtonOpenClickAndBackdropClose(t *testing.T) {
+	open := true
+	picked := ""
+	mb := MenuButton{
+		ID:      "doc:copy",
+		Label:   "Copy",
+		Glyph:   GlyphCopy,
+		Primary: true,
+		Chevron: true,
+		Open:    open,
+		OnClose: func() { open = false },
+		Items: []MenuOption{
+			{Heading: true, Label: "Summary"},
+			{ID: "sum:md", Label: "Markdown", Detail: "with headings", Glyph: GlyphCopy, OnClick: func() { picked = "sum:md" }},
+			{Divider: true},
+			{Heading: true, Label: "Transcript"},
+			{ID: "ts:txt", Label: "Plain text", OnClick: func() { picked = "ts:txt" }},
+		},
+	}
+
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	Root(c, VStack{Items: []Node{mb, Button{ID: "below", Label: "Other", OnClick: func() { picked = "below" }}}}, 500, 400)
+
+	itemHit, ok := c.HitByID("doc:copy:sum:md")
+	if !ok {
+		t.Fatal("menu item hit missing")
+	}
+	topHit, ok := c.HitAt((itemHit.R.L+itemHit.R.R)/2, (itemHit.R.T+itemHit.R.B)/2)
+	if !ok || topHit.ID != "doc:copy:sum:md" {
+		t.Fatalf("top hit = %+v, want doc:copy:sum:md", topHit)
+	}
+	topHit.OnClick()
+	if open || picked != "sum:md" {
+		t.Fatalf("open=%v picked=%q, want false / sum:md", open, picked)
+	}
+
+	// Clicking outside the menu hits backdrop and closes the menu.
+	open = true
+	c2 := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	Root(c2, MenuButton{
+		ID:      "doc:copy",
+		Label:   "Copy",
+		Open:    open,
+		OnClose: func() { open = false },
+		Items:   mb.Items,
+	}, 500, 400)
+	outHit, ok := c2.HitAt(480, 380)
+	if !ok || outHit.ID != "doc:copy:backdrop" {
+		t.Fatalf("outside click hit = %+v, want doc:copy:backdrop", outHit)
+	}
+	outHit.OnClick()
+	if open {
+		t.Fatal("backdrop click did not close menu")
+	}
+}
+
+func TestRecordingRowSpeakerHoverDelayAndLinkAlign(t *testing.T) {
+	now := time.Now()
+	row := RecordingRow{
+		ID:            "rec:1",
+		Title:         "Team sync",
+		Facts:         "Mon 20 Jan · 30 min · 400 words",
+		SpeakersLabel: "3 speakers",
+		SpeakerNames:  []string{"Alice", "Bob", "Carol"},
+		OnClick:       func() {},
+	}
+
+	// Below 700ms hover: popover stays closed and RepaintAfter is scheduled.
+	cEarly := NewCtx(1, fakeMetrics{}, now, "rec:1:speakers", "", nil)
+	cEarly.HoverSince = now.Add(-250 * time.Millisecond)
+	Root(cEarly, row, 600, 200)
+	if cEarly.nextRepaint <= 0 || cEarly.nextRepaint > 500*time.Millisecond {
+		t.Fatalf("expected ~450ms RepaintAfter, got %v", cEarly.nextRepaint)
+	}
+	for _, h := range cEarly.hits {
+		if h.ID == "rec:1:speakers:pop" {
+			t.Fatal("unexpected popover before 700ms")
+		}
+	}
+
+	// At >= 700ms hover: popover overlay draws and closes as soon as hover leaves.
+	m, err := D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	s, err := NewSurface(600, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Free()
+	cOpen := NewCtx(1, m, now, "rec:1:speakers", "", nil)
+	cOpen.HoverSince = now.Add(-750 * time.Millisecond)
+	Root(cOpen, row, 600, 200)
+	p, err := BeginWith(s, RGBA(ColBase, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cOpen.Paint(p)
+	_ = p.End()
+
+	// Link without a glyph must not reserve empty glyph space on the left.
+	withGlyph := Link{ID: "a", Glyph: GlyphRefresh, Label: "Refresh", OnClick: func() {}}
+	noGlyph := Link{ID: "b", Label: "Meeting", OnClick: func() {}}
+	if withGlyph.Width(cEarly) <= noGlyph.Width(cEarly)+10 {
+		t.Fatalf("expected glyphless Link to omit icon padding (with=%.1f without=%.1f)", withGlyph.Width(cEarly), noGlyph.Width(cEarly))
+	}
+}
+
+func TestPersonCardCompactPaddingAndRightDetail(t *testing.T) {
+	toggled := false
+	cardNode := Card{
+		Pad: ListCardPad,
+		Items: []Node{PersonHeader{
+			ID:       "person:card:1",
+			NameID:   "person:name:1",
+			NameText: "Alice",
+			Glyph:    GlyphUser,
+			Detail:   "3 meetings · 2 voiceprints",
+			OnToggle: func() { toggled = true },
+			Title: TextField{
+				ID:      "person:name:1",
+				Heading: true,
+				Value:   "Alice",
+			},
+		}},
+	}
+
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	c.StartEdit = func(string, string, int) {}
+	h := cardNode.Layout(c, 0, 0, 500)
+	if h != 52 {
+		t.Fatalf("compact person card height = %v, want 52 (8+36+8)", h)
+	}
+
+	nameIdle, ok := c.HitByID("person:name:1")
+	if !ok {
+		t.Fatal("missing idle name TextField hit")
+	}
+	// Right-aligned counts leave space on the right that clicks the toggle card.
+	rightHit, ok := c.HitAt(430, 26)
+	if !ok || rightHit.ID != "person:card:1" {
+		t.Fatalf("hit over right-aligned counts = %+v, want person:card:1", rightHit)
+	}
+	rightHit.OnClick()
+	if !toggled {
+		t.Fatal("clicking right-aligned detail did not toggle card")
+	}
+
+	// Editing hides the right-aligned counts so the name box gets full width up to the chevron.
+	cEdit := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	cEdit.StartEdit = func(string, string, int) {}
+	cEdit.Edit = &Editing{ID: "person:name:1", Text: []rune("Alice")}
+	cardNode.Layout(cEdit, 0, 0, 500)
+	nameEditing, ok := cEdit.HitByID("person:name:1")
+	if !ok {
+		t.Fatal("missing active name TextField hit")
+	}
+	if nameEditing.R.R <= nameIdle.R.R+20 {
+		t.Fatalf("expected editing name field right edge (%.1f) wider than idle (%.1f)", nameEditing.R.R, nameIdle.R.R)
+	}
+
+	// ChoiceRow inside ListCardPad card keeps uniform 8 px gutter with zero bleed.
+	cChoice := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	choiceCard := Card{
+		Pad:   ListCardPad,
+		Items: []Node{ChoiceRow{ID: "mic:1", Title: "USB Mic", Level: -1, OnClick: func() {}}},
+	}
+	choiceCard.Layout(cChoice, 0, 0, 500)
+	chHit, ok := cChoice.HitByID("mic:1")
+	if !ok {
+		t.Fatal("missing mic:1 ChoiceRow hit")
+	}
+	if chHit.R.L != 8 || chHit.R.R != 492 {
+		t.Fatalf("ChoiceRow horizontal bounds = [%.1f..%.1f], want [8..492]", chHit.R.L, chHit.R.R)
+	}
+}
+
+func TestOverlayAboveBottomDock(t *testing.T) {
+	dockClicked := false
+	menuClicked := false
+
+	var longPage []Node
+	for range 12 {
+		longPage = append(longPage, Para{Text: "Line of scrollable content above dock."})
+	}
+	longPage = append(longPage, MenuButton{
+		ID:      "top:copy",
+		Label:   "Copy",
+		Open:    true,
+		OnClose: func() {},
+		Items: []MenuOption{
+			{ID: "md", Label: "Markdown", OnClick: func() { menuClicked = true }},
+			{ID: "txt", Label: "Plain text", OnClick: func() {}},
+			{ID: "a", Label: "Item A", OnClick: func() {}},
+			{ID: "b", Label: "Item B", OnClick: func() {}},
+		},
+	})
+
+	f := Frame{
+		PageID: "test:session",
+		Page:   VStack{Gap: 14, Items: longPage},
+		Dock: Button{
+			ID:      "dock:play",
+			Label:   "Play recording",
+			Primary: true,
+			OnClick: func() { dockClicked = true },
+		},
+	}
+
+	c, err := LayoutFrame(f, 800, 420, 1, "")
+	if err != nil {
+		t.Skip("no Direct2D:", err)
+	}
+
+	itemHit, ok := c.HitByID("top:copy:md")
+	if !ok {
+		t.Fatal("missing menu item hit")
+	}
+	popHit, ok := c.HitByID("top:copy:pop")
+	if !ok {
+		t.Fatal("missing menu popover hit")
+	}
+
+	// HitAt inside menu wins over anything beneath (including dock if overlapping).
+	topHit, ok := c.HitAt((itemHit.R.L+itemHit.R.R)/2, (itemHit.R.T+itemHit.R.B)/2)
+	if !ok || topHit.ID != "top:copy:md" {
+		t.Fatalf("HitAt over menu item = %+v, want top:copy:md", topHit)
+	}
+	topHit.OnClick()
+	if !menuClicked || dockClicked {
+		t.Fatalf("menuClicked=%v dockClicked=%v, want true/false", menuClicked, dockClicked)
+	}
+
+	// Popover renders above the bottom dock: HitAt over dock where menu overlaps picks menu.
+	if dockHit, ok := c.HitByID("dock:play"); ok && popHit.R.B > dockHit.R.T && popHit.R.L < dockHit.R.R && popHit.R.R > dockHit.R.L {
+		ix := max(popHit.R.L, dockHit.R.L) + 4
+		iy := max(popHit.R.T, dockHit.R.T) + 4
+		topOverlap, ok := c.HitAt(ix, iy)
+		if !ok || topOverlap.ID == "dock:play" {
+			t.Fatalf("dock hit won over overlapping popover at (%.1f, %.1f): %+v", ix, iy, topOverlap)
+		}
+	}
+
+	// ScrollAt over the popover picks top:copy:scroll instead of the page scrollbar.
+	sa, ok := c.ScrollAt((popHit.R.L+popHit.R.R)/2, (popHit.R.T+popHit.R.B)/2)
+	if !ok || sa.ID != "top:copy:scroll" {
+		t.Fatalf("ScrollAt inside popover = %+v (ok=%v), want top:copy:scroll", sa, ok)
+	}
+}

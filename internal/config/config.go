@@ -44,6 +44,13 @@ type Config struct {
 	KeepAudio bool `json:"keepAudio"`
 	// Speakers tells the people on the meeting's track apart (diarization).
 	Speakers bool `json:"speakers"`
+	// SpeakerVoices opts into local voice fingerprinting and cross-meeting
+	// speaker recognition. Off by default; runtime and model download only
+	// once enabled.
+	SpeakerVoices bool `json:"speakerVoices"`
+	// SpeakerAutoTag automatically applies high-confidence speaker matches
+	// when SpeakerVoices is enabled.
+	SpeakerAutoTag bool `json:"speakerAutoTag"`
 	// AutoRecord records a detected meeting after a short countdown that
 	// can be cancelled, instead of asking.
 	AutoRecord bool `json:"autoRecord"`
@@ -102,7 +109,7 @@ const (
 
 // Default returns the settings of a new installation.
 func Default() Config {
-	return Config{Language: "de", KeepAudio: true, Speakers: true, AutoRecord: true,
+	return Config{Language: "de", KeepAudio: true, Speakers: true, SpeakerAutoTag: true, AutoRecord: true,
 		LiveTranscribe: true, LiveLoad: "balanced", LimitFinal: true, FinalLoad: "balanced"}
 }
 

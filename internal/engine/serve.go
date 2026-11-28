@@ -14,6 +14,7 @@ type Backend interface {
 	VAD(pcm []float32) (probs []float32, frame int, err error)
 	Transcribe(pcm []float32, opt pipeline.Options) ([]pipeline.Segment, error)
 	Diarize(pcm []float32) ([]pipeline.SpeakerTurn, error)
+	Embed(pcm []float32) ([]float32, error)
 }
 
 // StatusError lets a backend report the engine's status code.
@@ -90,6 +91,12 @@ func handle(b Backend, req Request, pcm []float32) (resp Response) {
 			info := ip.CurrentInfo()
 			resp.Info = &info
 		}
+	case OpEmbed:
+		vec, err := b.Embed(pcm)
+		if err != nil {
+			return fail(err)
+		}
+		resp.Embedding = vec
 	default:
 		return fail(errors.New("unknown op " + req.Op))
 	}

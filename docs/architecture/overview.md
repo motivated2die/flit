@@ -49,7 +49,8 @@ Status: **partly built** (2026-11-21). The engine path is real and measured end 
 | `internal/engine` | worker protocol (framed JSON + PCM over pipes), worker loop, supervisor (start on demand, crash retry, automatic GPU → CPU fallback on load/backend/OOM failure, idle exit, cancel, optional hard CPU cap and low priority through a job object); diarization requests (model loaded on first use, Vulkan or CPU) | built |
 | `internal/chunk` | pause-aligned chunk planning, live and final | built |
 | `internal/pipeline` | track → VAD → chunks → ASR → segments in track time, split at pauses; `Progressive`: the same chunk by chunk from a growing file, equal to the batch result ([live-transcription.md](../research/live-transcription.md)) | built |
-| `internal/transcript` | segments, merge, word-level echo suppression, speakers for words (`AssignSpeakers`), speaker summaries, names, plain/Markdown formatting | built |
+| `internal/transcript` | segments, merge, word-level echo suppression, speakers for words (`AssignSpeakers`), speaker summaries, names, stable person ID resolution, plain/Markdown formatting | built |
+| `internal/speakerid` | opt-in local voice fingerprinting (`sherpa-onnx` v2.0.3 without cgo + `3dspeaker-campplus-en`), solo-span clip selection, outlier-rejected centroid aggregation, known-people registry (`people.json`) with unique IDs/names and cross-meeting scoring | built |
 | `internal/callnames` | naming the meeting track's voices from the call app's evidence (active-speaker marks, live captions matched by text, the roster): votes per voice, lines corrected where the evidence is clear ([speaker-names.md](speaker-names.md)) | prototype, tested, simulated (`flitdev callnames-sim`); not wired into the app |
 | `internal/audio/wav`, `internal/audio/m4a`, `internal/audio/track`, `internal/audio/dsp` | 48 kHz AAC-LC `.m4a` via Windows Media Foundation (crash-safe ADTS → pure-Go fast-start M4A remux, random-access seek, [ADR 0015](../decisions/0015-m4a-audio-storage.md)), legacy WAV read/write, unified track reader with on-the-fly 16 kHz resampling for ASR, Kaiser-sinc resampling and downmix | built |
 | `internal/calendar` | calendar subscription feeds (ICS): parsing, zones, recurrence, meeting links, matching recordings to meetings, a refresh service with cache ([calendar.md](calendar.md)) | built |
@@ -73,7 +74,7 @@ Proposed, not built: a notes editor on each recording and summaries on request b
 
 - Each state is written to the session's `meta.json`, so a crash or reboot resumes: recording files are finalised, pending chunks re-queued.
 - Recording and transcription overlap: the live chunker hands each pause-aligned chunk (~30 s) of each track to the job queue as soon as its cut is certain; the worker decodes them in order. When the meeting ends, only the tails are left.
-- Diarization of the "Them" track (Settings → Tell speakers apart, on by default) runs once over the whole track after its transcription; words are assigned to speakers and segments split ([ADR 0006](../decisions/0006-speakers-with-sortformer.md)). A recording whose tracks were kept can find its speakers again from its page.
+- Diarization (Settings → Tell speakers apart, on by default) runs once over the whole "Them" track after transcription, and also over the "Me" track (after echo suppression) when it has enough speech; if secondary speakers account for at least 20% of the mic track's speech, it is split into neutral `Room 1`, `Room 2`, … speakers instead of assuming `"Me"` ([ADR 0006](../decisions/0006-speakers-with-sortformer.md), [research/diarization.md](../research/diarization.md)). A recording whose tracks were kept can find its speakers again from its page.
 
 ## Data (`%LOCALAPPDATA%\flit\`)
 
@@ -83,7 +84,10 @@ Proposed, not built: a notes editor on each recording and summaries on request b
 | `sessions\<date>_<time>_<provider>\meta.json` | provider, window title, start/end, language, state, chunk progress |
 | `sessions\…\me.m4a`, `them.m4a` | 48 kHz mono mic (64 kbps) and 48 kHz stereo meeting (96 kbps) AAC tracks (~70 MiB/hr; legacy `.wav` also supported; deleted after transcription unless kept) |
 | `sessions\…\transcript.json` | segments: track, speaker, t0/t1, text, words |
-| `sessions\…\speakers.json` | the names the user gave the speakers (`me`, `them`, `speakers` by number); `.txt`/`.md` are rewritten with them |
+| `sessions\…\speakers.json` | the names and optional known-person links the user gave the speakers (`me`, `them`, `meSpeakers`, `speakers`, and `meta` by slot); `.txt`/`.md` are rewritten with them |
+| `sessions\…\speaker_vectors.json` | extracted centroid and clip voiceprint vectors for a session (only when voice recognition is opted in; no audio clips saved) |
+| `people.json` | known people (`id`, unique `name`, and accumulated voiceprint vectors; preserved when recordings are deleted) |
+| `speaker-engine\<version>\` | pinned `sherpa-onnx` DLLs (downloaded on demand when voice recognition is opted in) |
 | `models\<id>\<file>.gguf` | downloaded models |
 | `engine\<version>\` | transcribe.cpp DLLs (if unpacked from the exe) |
 | `debug.log`, `running.json` | as in Resound; never transcript text |

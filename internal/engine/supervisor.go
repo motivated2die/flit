@@ -89,6 +89,15 @@ func (s *Supervisor) Diarize(ctx context.Context, pcm []float32) ([]pipeline.Spe
 	return resp.Turns, nil
 }
 
+// Embed implements pipeline.Embedder.
+func (s *Supervisor) Embed(ctx context.Context, pcm []float32) ([]float32, error) {
+	resp, err := s.do(ctx, Request{Op: OpEmbed}, pcm)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Embedding, nil
+}
+
 // Engine status codes that indicate a GPU backend or memory failure
 // recoverable by restarting on the CPU (matching tcpp.StatusOOM/StatusBackend).
 const (

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/motivated2die/flit/internal/models"
 	"github.com/motivated2die/flit/internal/pipeline"
 	"github.com/motivated2die/flit/internal/session"
+	"github.com/motivated2die/flit/internal/speakerid"
 )
 
 // jobs transcribes sessions one after another on its own goroutine (the
@@ -42,19 +44,22 @@ type jobs struct {
 	gpuFinal  atomic.Bool
 	gpuUsed   bool
 
-	mu   sync.Mutex
-	sup  *engine.Supervisor
-	spec engine.LoadSpec
-	asr  models.Model // what sup loads
-	vad  models.Model
-	diar models.Model // ID "": speakers off
+	mu    sync.Mutex
+	sup   *engine.Supervisor
+	spec  engine.LoadSpec
+	asr   models.Model // what sup loads
+	vad   models.Model
+	diar  models.Model // ID "": speakers off
+	spkID models.Model // ID "": voice recognition off
 }
 
-// job is a session to transcribe, or (speakersOnly) to find the speakers
-// of again.
+// job is a session to transcribe, (speakersOnly) to find speakers again, or
+// (matchVoices/matchAll) to extract/match speaker voiceprints.
 type job struct {
 	s            *session.Session
 	speakersOnly bool
+	matchVoices  bool
+	matchAll     bool
 }
 
 // engineState is what the debug view shows of the engine.
@@ -87,21 +92,28 @@ func (j *jobs) add(s *session.Session) { j.enqueue(job{s: s}) }
 // apart (again).
 func (j *jobs) addFindSpeakers(s *session.Session) { j.enqueue(job{s: s, speakersOnly: true}) }
 
+// addMatchVoices queues voiceprint extraction and matching for s.
+func (j *jobs) addMatchVoices(s *session.Session) { j.enqueue(job{s: s, matchVoices: true}) }
+
+// addMatchAllVoices queues scanning all ready sessions for voice matches.
+func (j *jobs) addMatchAllVoices() { j.enqueue(job{matchAll: true}) }
+
 func (j *jobs) enqueue(jb job) {
 	select {
 	case j.queue <- jb:
 	default:
-		logx.Printf("transcription queue full; %s waits for the next start", jb.s.Meta.ID)
+		if jb.s != nil {
+			logx.Printf("transcription queue full; %s waits for the next start", jb.s.Meta.ID)
+		}
 	}
 }
 
-// prepare downloads the current language's model (and the optional Vulkan
-// backend when GPU transcription is enabled) in the background, so the
-// first meeting doesn't wait for them.
+// prepare downloads the current language's model (and optional backends
+// when enabled) in the background, so the first meeting doesn't wait.
 func (j *jobs) prepare() {
-	lang, model, speakers, wantVK := j.a.cfg.Language, j.a.cfg.Model, j.a.cfg.Speakers, j.a.wantVulkan()
+	lang, model, speakers, wantVK, wantVoices := j.a.cfg.Language, j.a.cfg.Model, j.a.cfg.Speakers, j.a.wantVulkan(), j.a.cfg.SpeakerVoices
 	go func() {
-		if _, _, _, err := j.models(lang, model, speakers, wantVK); err != nil && j.ctx.Err() == nil {
+		if _, _, _, _, err := j.models(lang, model, speakers, wantVK, wantVoices); err != nil && j.ctx.Err() == nil {
 			logx.Printf("model download: %v", err)
 		}
 	}()
@@ -130,7 +142,23 @@ func (j *jobs) run() {
 		if j.ctx.Err() != nil {
 			return
 		}
+		if jb.matchAll {
+			j.post(func() { j.a.matching = true; j.a.invalidate() })
+			matched, err := j.matchAllSessions()
+			j.post(func() { j.a.onVoicesMatched(matched, err) })
+			continue
+		}
 		s := jb.s
+		if jb.matchVoices {
+			j.post(func() { j.a.matching = true; j.a.invalidate() })
+			err := j.matchOneSession(s)
+			var matched []*session.Session
+			if err == nil && s != nil {
+				matched = []*session.Session{s}
+			}
+			j.post(func() { j.a.onVoicesMatched(matched, err) })
+			continue
+		}
 		if jb.speakersOnly {
 			j.post(func() { j.a.finding = s; j.a.invalidate() })
 			err := j.findSpeakers(s)
@@ -144,12 +172,12 @@ func (j *jobs) run() {
 }
 
 func (j *jobs) transcribe(s *session.Session) error {
-	speakers := j.a.cfg.Speakers
-	asr, vad, diar, err := j.models(s.Meta.Language, s.Meta.Model, speakers, j.gpuFinal.Load())
+	speakers, wantVoices := j.a.cfg.Speakers, j.a.cfg.SpeakerVoices
+	asr, vad, diar, spkID, err := j.models(s.Meta.Language, s.Meta.Model, speakers, j.gpuFinal.Load(), wantVoices)
 	if err != nil {
 		return err
 	}
-	sup, err := j.supervisor(asr, vad, diar)
+	sup, err := j.supervisor(asr, vad, diar, spkID)
 	if err != nil {
 		return err
 	}
@@ -164,50 +192,140 @@ func (j *jobs) transcribe(s *session.Session) error {
 		j.post(func() { j.a.progress = p; j.a.refresh(); j.a.showWorking(false) })
 	})
 	logx.Printf("transcribed %s in %.0f s: %v", s.Meta.ID, time.Since(start).Seconds(), err)
+	if err == nil && wantVoices && spkID.ID != "" {
+		if verr := j.runVoiceMatch(s, sup, spkID); verr != nil {
+			logx.Printf("voiceprints for %s: %v", s.Meta.ID, verr)
+		}
+	}
 	return err
 }
 
 // findSpeakers tells the speakers of a transcribed session apart again.
 func (j *jobs) findSpeakers(s *session.Session) error {
-	asr, vad, diar, err := j.models(s.Meta.Language, s.Meta.Model, true, j.gpuFinal.Load())
+	wantVoices := j.a.cfg.SpeakerVoices
+	asr, vad, diar, spkID, err := j.models(s.Meta.Language, s.Meta.Model, true, j.gpuFinal.Load(), wantVoices)
 	if err != nil {
 		return err
 	}
 	if diar.ID == "" {
 		return fmt.Errorf("the speaker model couldn't be downloaded")
 	}
-	sup, err := j.supervisor(asr, vad, diar)
+	sup, err := j.supervisor(asr, vad, diar, spkID)
 	if err != nil {
 		return err
 	}
 	start := time.Now()
 	err = s.FindSpeakers(j.ctx, sup)
-	logx.Printf("found %d speakers in %s in %.0f s: %v", s.Meta.Speakers, s.Meta.ID, time.Since(start).Seconds(), err)
+	logx.Printf("found %d remote / %d mic speakers in %s in %.0f s: %v", s.Meta.Speakers, s.Meta.MeSpeakers, s.Meta.ID, time.Since(start).Seconds(), err)
+	if err == nil && wantVoices && spkID.ID != "" {
+		if verr := j.runVoiceMatch(s, sup, spkID); verr != nil {
+			logx.Printf("voiceprints for %s: %v", s.Meta.ID, verr)
+		}
+	}
+	return err
+}
+
+func (j *jobs) matchOneSession(s *session.Session) error {
+	if s == nil {
+		return nil
+	}
+	asr, vad, diar, spkID, err := j.models(s.Meta.Language, s.Meta.Model, false, j.gpuFinal.Load(), true)
+	if err != nil {
+		return err
+	}
+	if spkID.ID == "" || !speakerid.HasRuntime(j.a.dataDir) {
+		return fmt.Errorf("the voice recognition model couldn't be downloaded")
+	}
+	sup, err := j.supervisor(asr, vad, diar, spkID)
+	if err != nil {
+		return err
+	}
+	return j.runVoiceMatch(s, sup, spkID)
+}
+
+func (j *jobs) matchAllSessions() ([]*session.Session, error) {
+	lang, model := j.a.cfg.Language, j.a.cfg.Model
+	asr, vad, diar, spkID, err := j.models(lang, model, false, j.gpuFinal.Load(), true)
+	if err != nil {
+		return nil, err
+	}
+	if spkID.ID == "" || !speakerid.HasRuntime(j.a.dataDir) {
+		return nil, fmt.Errorf("the voice recognition model couldn't be downloaded")
+	}
+	sup, err := j.supervisor(asr, vad, diar, spkID)
+	if err != nil {
+		return nil, err
+	}
+	var updated []*session.Session
+	for _, s := range session.List(j.a.dataDir) {
+		if j.ctx.Err() != nil {
+			return updated, j.ctx.Err()
+		}
+		if s.Meta.State != session.Ready {
+			continue
+		}
+		if err := j.runVoiceMatch(s, sup, spkID); err != nil {
+			logx.Printf("voiceprints for %s: %v", s.Meta.ID, err)
+			continue
+		}
+		updated = append(updated, s)
+	}
+	return updated, nil
+}
+
+func (j *jobs) runVoiceMatch(s *session.Session, sup *engine.Supervisor, spkID models.Model) error {
+	if s == nil || spkID.ID == "" || !speakerid.HasRuntime(j.a.dataDir) {
+		return nil
+	}
+	vf, err := s.LoadSpeakerVectors()
+	if err != nil {
+		logx.Printf("reading speaker vectors for %s: %v", s.Meta.ID, err)
+	}
+	if len(vf.Vectors) == 0 || vf.ModelID != spkID.ID {
+		if s.HasTrack("them") || s.HasTrack("me") {
+			if _, err := s.ExtractSpeakerVectors(j.ctx, sup, spkID.ID); err != nil {
+				return err
+			}
+		}
+	}
+	lib, err := speakerid.LoadLibrary(filepath.Join(j.a.dataDir, speakerid.PeopleFile))
+	if err != nil || len(lib.People) == 0 {
+		return nil
+	}
+	_, err = s.MatchSpeakers(lib, nil, spkID.ID, j.a.cfg.SpeakerAutoTag)
 	return err
 }
 
 // models makes sure the ASR model for lang (or the chosen one), the VAD
-// model, with speakers the diarization model, and with wantVulkan the
-// Vulkan engine module are on disk, downloading them with progress in the
-// tray. Failed diarization or Vulkan downloads are non-fatal (transcription
-// goes on without speakers / on the CPU).
-func (j *jobs) models(lang, chosen string, speakers, wantVulkan bool) (asr, vad, diar models.Model, err error) {
+// model, with speakers the diarization model, with wantVulkan the Vulkan
+// engine module, and with wantVoices the sherpa-onnx speaker embedding runtime
+// and model are on disk, downloading them with progress in the tray.
+// Failed optional downloads are non-fatal.
+func (j *jobs) models(lang, chosen string, speakers, wantVulkan, wantVoices bool) (asr, vad, diar, spkID models.Model, err error) {
 	asr, ok := models.ByID(chosen)
 	if chosen == "" || !ok {
 		if asr, ok = models.Default(models.RoleASR, lang); !ok {
-			return asr, vad, diar, fmt.Errorf("no speech model for %q", lang)
+			return asr, vad, diar, spkID, fmt.Errorf("no speech model for %q", lang)
 		}
 	}
 	vad, _ = models.Default(models.RoleVAD, "")
 	need := []models.Model{vad, asr}
+	diarIdx, spkIdx := -1, -1
 	if speakers {
 		if d, ok := models.Default(models.RoleDiarize, ""); ok {
+			diarIdx = len(need)
 			need = append(need, d)
+		}
+	}
+	if wantVoices {
+		if m, ok := models.Default(models.RoleSpeakerID, ""); ok {
+			spkIdx = len(need)
+			need = append(need, m)
 		}
 	}
 	// All at once: a slow server for one doesn't hold up the others.
 	errs := make([]error, len(need))
-	var vkErr error
+	var vkErr, rtErr error
 	var wg sync.WaitGroup
 	for i, m := range need {
 		wg.Go(func() { errs[i] = j.fetch(m) })
@@ -215,23 +333,67 @@ func (j *jobs) models(lang, chosen string, speakers, wantVulkan bool) (asr, vad,
 	if wantVulkan {
 		wg.Go(func() { vkErr = j.fetchVulkan() })
 	}
+	if wantVoices {
+		wg.Go(func() { rtErr = j.fetchSpeakerRuntime() })
+	}
 	wg.Wait()
 	for i := range 2 {
 		if errs[i] != nil {
-			return asr, vad, diar, errs[i]
+			return asr, vad, diar, spkID, errs[i]
 		}
 	}
-	if len(need) > 2 {
-		if errs[2] != nil {
-			logx.Printf("speakers off for now: %v", errs[2])
+	if diarIdx >= 0 {
+		if errs[diarIdx] != nil {
+			logx.Printf("speakers off for now: %v", errs[diarIdx])
 		} else {
-			diar = need[2]
+			diar = need[diarIdx]
+		}
+	}
+	if spkIdx >= 0 {
+		switch {
+		case errs[spkIdx] != nil:
+			logx.Printf("voice recognition off for now: %v", errs[spkIdx])
+		case rtErr != nil:
+			logx.Printf("voice recognition runtime off for now: %v", rtErr)
+		default:
+			spkID = need[spkIdx]
 		}
 	}
 	if vkErr != nil && j.ctx.Err() == nil {
 		logx.Printf("graphics engine off for now: %v", vkErr)
 	}
-	return asr, vad, diar, nil
+	return asr, vad, diar, spkID, nil
+}
+
+// fetchSpeakerRuntime downloads and extracts sherpa-onnx DLLs unless already present.
+func (j *jobs) fetchSpeakerRuntime() error {
+	j.fetchMu.Lock()
+	if j.fetchLocks == nil {
+		j.fetchLocks = map[string]*sync.Mutex{}
+	}
+	lock := j.fetchLocks[speakerEngineItem.ID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		j.fetchLocks[speakerEngineItem.ID] = lock
+	}
+	j.fetchMu.Unlock()
+	lock.Lock()
+	defer lock.Unlock()
+	if speakerid.HasRuntime(j.a.dataDir) {
+		return nil
+	}
+	logx.Printf("downloading %s (%d MB)", speakerEngineItem.ID, speakerEngineItem.Size/1e6)
+	j.post(func() { j.a.downloadProgress(speakerEngineItem, 0, speakerEngineItem.Size) })
+	last := time.Time{}
+	err := speakerid.EnsureRuntime(j.ctx, j.a.dataDir, func(done, total int64) {
+		if time.Since(last) < 250*time.Millisecond {
+			return
+		}
+		last = time.Now()
+		j.post(func() { j.a.downloadProgress(speakerEngineItem, done, total) })
+	})
+	j.post(func() { j.a.downloadEnded(speakerEngineItem, err) })
+	return err
 }
 
 // fetchVulkan downloads and extracts transcribe.cpp's ggml-vulkan.dll unless
@@ -304,7 +466,7 @@ func (j *jobs) fetch(m models.Model) error {
 
 // supervisor returns the engine worker's supervisor for these models,
 // replacing it when the models changed.
-func (j *jobs) supervisor(asr, vad, diar models.Model) (*engine.Supervisor, error) {
+func (j *jobs) supervisor(asr, vad, diar, spkID models.Model) (*engine.Supervisor, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	dir := modelsDir(j.a.dataDir)
@@ -313,11 +475,22 @@ func (j *jobs) supervisor(asr, vad, diar models.Model) (*engine.Supervisor, erro
 	if diar.ID != "" {
 		spec.DiarModel = diar.Path(dir)
 	}
+	if spkID.ID != "" && speakerid.HasRuntime(j.a.dataDir) {
+		spec.EmbedEngineDir = speakerid.RuntimeDir(j.a.dataDir)
+		spec.EmbedModel = spkID.Path(dir)
+	}
 	limit := j.limit.Load()
 	if limit > 0 {
 		spec.Threads = capThreads(int(limit))
 	}
-	if j.sup != nil && j.spec.ASRModel == spec.ASRModel && j.spec.VADModel == spec.VADModel && j.spec.DiarModel == spec.DiarModel && j.limitUsed == limit && j.gpuUsed == useGPU {
+	if j.sup != nil &&
+		j.spec.ASRModel == spec.ASRModel &&
+		j.spec.VADModel == spec.VADModel &&
+		j.spec.DiarModel == spec.DiarModel &&
+		j.spec.EmbedEngineDir == spec.EmbedEngineDir &&
+		j.spec.EmbedModel == spec.EmbedModel &&
+		j.limitUsed == limit &&
+		j.gpuUsed == useGPU {
 		return j.sup, nil
 	}
 	if j.sup != nil {
@@ -333,7 +506,7 @@ func (j *jobs) supervisor(asr, vad, diar models.Model) (*engine.Supervisor, erro
 		return nil, err
 	}
 	spec.EngineDir = engineDir
-	j.spec, j.asr, j.vad, j.diar = spec, asr, vad, diar
+	j.spec, j.asr, j.vad, j.diar, j.spkID = spec, asr, vad, diar, spkID
 	j.limitUsed, j.gpuUsed = limit, useGPU
 	j.sup = &engine.Supervisor{
 		Command:     engine.WorkerCommand(exe),
