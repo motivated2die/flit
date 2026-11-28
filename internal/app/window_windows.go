@@ -122,8 +122,9 @@ func (a *App) go_(page string) {
 	if page != a.page {
 		a.tsQuery, a.tsIndex, a.tsJump = "", 0, false // a search belongs to its page
 	}
+	a.personErr = ""
 	a.page = page
-	if page == pageRecordings || strings.HasPrefix(page, pageSession) {
+	if page == pageRecordings || page == pagePeople || strings.HasPrefix(page, pageSession) {
 		a.reloadSessions()
 	}
 	if page == pageAudio {
@@ -187,6 +188,7 @@ func (a *App) frame() ui.Frame {
 	nav := []ui.NavEntry{
 		{ID: pageHome, Label: "Home", Glyph: ui.GlyphHome},
 		{ID: pageRecordings, Label: "Meetings", Glyph: ui.GlyphArticle},
+		{ID: pagePeople, Label: "People", Glyph: ui.GlyphPeople},
 		{ID: pageCalendar, Label: "Calendar", Glyph: ui.GlyphCalendar},
 		{ID: pageAudio, Label: "Audio", Glyph: ui.GlyphMic},
 		{ID: pageSettings, Label: "Settings", Glyph: ui.GlyphSettings},
@@ -207,6 +209,8 @@ func (a *App) frame() ui.Frame {
 		page = a.welcomePage()
 	case a.page == pageRecordings:
 		page = a.recordingsPage()
+	case a.page == pagePeople:
+		page = a.peoplePage()
 	case a.page == pageSettings:
 		page = a.settingsPage()
 	case a.page == pageAudio:
@@ -577,25 +581,49 @@ func (a *App) settingsPage() ui.Node {
 		ui.Title("Settings"),
 		ui.Space(4),
 		ui.Caption("Transcription"),
-		ui.Card{Gap: 2, Items: []ui.Node{
-			ui.SettingRow{Label: "Meeting language", Detail: "Transcripts are best when this is set before the meeting", Control: a.languageControl("set:lang")},
-			ui.Divider{},
-			ui.Group(a.liveSettings()),
-			ui.Divider{},
-			ui.Group(a.finalSettings()),
-			ui.Divider{},
-			ui.Group(a.transcribeGPUSettings()),
-			ui.Divider{},
-			ui.Toggle{ID: "set:speakers", Label: "Tell speakers apart", Detail: "Labels up to four people on the meeting audio (Speaker 1, 2, …) and on multi-speaker mic recordings (Room 1, 2, …; adds a 139 MB model)", On: a.cfg.Speakers,
-				OnChange: func(on bool) {
-					a.cfg.Speakers = on
-					a.save()
-					if on && a.jobs != nil {
-						a.jobs.prepare()
-					}
-					a.invalidate()
-				}},
-		}},
+		ui.Card{Gap: 2, Items: func() []ui.Node {
+			items := []ui.Node{
+				ui.SettingRow{Label: "Meeting language", Detail: "Transcripts are best when this is set before the meeting", Control: a.languageControl("set:lang")},
+				ui.Divider{},
+				ui.Group(a.liveSettings()),
+				ui.Divider{},
+				ui.Group(a.finalSettings()),
+				ui.Divider{},
+				ui.Group(a.transcribeGPUSettings()),
+				ui.Divider{},
+				ui.Toggle{ID: "set:speakers", Label: "Tell speakers apart", Detail: "Labels up to four people on the meeting audio (Speaker 1, 2, …) and on multi-speaker mic recordings (Room 1, 2, …; adds a 139 MB model)", On: a.cfg.Speakers,
+					OnChange: func(on bool) {
+						a.cfg.Speakers = on
+						a.save()
+						if on && a.jobs != nil {
+							a.jobs.prepare()
+						}
+						a.invalidate()
+					}},
+				ui.Divider{},
+				ui.Toggle{ID: "set:speakervoices", Label: "Recognize speakers across meetings", Detail: "Saves compact local voiceprints (no audio clips) to suggest or auto-tag returning speakers; downloads a 38 MB voice model when enabled", On: a.cfg.SpeakerVoices,
+					OnChange: func(on bool) {
+						a.cfg.SpeakerVoices = on
+						a.save()
+						if on && a.jobs != nil {
+							a.jobs.prepare()
+						}
+						a.invalidate()
+					}},
+			}
+			if a.cfg.SpeakerVoices {
+				items = append(items,
+					ui.Divider{},
+					ui.Toggle{ID: "set:speakerauto", Label: "Auto-tag high-confidence speakers", Detail: "Automatically labels speakers above the confidence threshold; lower matches appear as suggestions", On: a.cfg.SpeakerAutoTag,
+						OnChange: func(on bool) {
+							a.cfg.SpeakerAutoTag = on
+							a.save()
+							a.invalidate()
+						}},
+				)
+			}
+			return items
+		}()},
 		ui.Caption("Meeting apps"),
 		ui.Card{Gap: 0, Items: append([]ui.Node{
 			ui.Toggle{ID: "set:auto", Label: "Record meetings automatically", Detail: "Starts 5 seconds after a meeting is detected, with Cancel in the notch; off: flit asks first", On: a.cfg.AutoRecord,

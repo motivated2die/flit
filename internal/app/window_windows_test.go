@@ -66,7 +66,7 @@ func testApp(t *testing.T) *App {
 
 func TestPagesBuild(t *testing.T) {
 	a := testApp(t)
-	for _, page := range []string{pageHome, pageRecordings, pageCalendar, pageSettings, pageDebug, pageWelcome, pageSession + a.sessions[0].Meta.ID, pageSession + "gone"} {
+	for _, page := range []string{pageHome, pageRecordings, pagePeople, pageCalendar, pageSettings, pageDebug, pageWelcome, pageSession + a.sessions[0].Meta.ID, pageSession + "gone"} {
 		a.page = page
 		f := a.frame()
 		img, err := ui.RenderFrame(f, 960, 640, 1, "", nil)
@@ -732,18 +732,18 @@ func TestFinalLimit(t *testing.T) {
 	j.limit.Store(int32(a.finalLimit()))
 	asr, _ := models.Default(models.RoleASR, "de")
 	vad, _ := models.Default(models.RoleVAD, "")
-	sup, err := j.supervisor(asr, vad, models.Model{})
+	sup, err := j.supervisor(asr, vad, models.Model{}, models.Model{})
 	if err != nil {
 		t.Skip("no engine here:", err)
 	}
 	if sup.CPULimit != 25 || !sup.Background || sup.Spec.Threads != capThreads(25) {
 		t.Fatalf("limited worker: cap %d, background %v, %d threads", sup.CPULimit, sup.Background, sup.Spec.Threads)
 	}
-	if again, _ := j.supervisor(asr, vad, models.Model{}); again != sup {
+	if again, _ := j.supervisor(asr, vad, models.Model{}, models.Model{}); again != sup {
 		t.Fatal("replaced without a change")
 	}
 	j.limit.Store(0)
-	free, _ := j.supervisor(asr, vad, models.Model{})
+	free, _ := j.supervisor(asr, vad, models.Model{}, models.Model{})
 	if free == sup || free.CPULimit != 0 || free.Background || free.Spec.Threads != 0 {
 		t.Fatalf("unlimited worker: cap %d, background %v, %d threads", free.CPULimit, free.Background, free.Spec.Threads)
 	}
@@ -968,4 +968,256 @@ func TestLiveSettings(t *testing.T) {
 		png.Encode(fh, img)
 		fh.Close()
 	}
+}
+
+func TestSpeakerIdentityFlow(t *testing.T) {
+	a := testApp(t)
+	if a.cfg.SpeakerVoices {
+		t.Fatal("voice recognition must default to opt-in (false)")
+	}
+	for _, m := range a.neededModels() {
+		if m.Role == models.RoleSpeakerID || m.ID == speakerEngineItem.ID {
+			t.Fatalf("neededModels includes %s before opt-in", m.ID)
+		}
+	}
+
+	// Opt in and verify runtime + model now appear in neededModels.
+	a.enableSpeakerVoices()
+	var sawModel, sawRuntime bool
+	for _, m := range a.neededModels() {
+		if m.Role == models.RoleSpeakerID {
+			sawModel = true
+		}
+		if m.ID == speakerEngineItem.ID {
+			sawRuntime = true
+		}
+	}
+	if !sawModel || !sawRuntime {
+		t.Fatalf("after opt-in, neededModels missing speaker model (%v) or runtime (%v)", sawModel, sawRuntime)
+	}
+
+	// Save synthetic extracted voiceprint vectors for session 0 & session 2.
+	s0 := a.sessions[0]
+	s2 := a.sessions[2]
+	if b, err := json.Marshal(session.Result{Segments: []transcript.Segment{
+		{Track: transcript.Them, Speaker: 1, Start: 0, End: 18 * time.Second, Text: "Synthetic transcript."},
+	}}); err == nil {
+		_ = os.WriteFile(s2.Path(session.TranscriptJSON), b, 0o644)
+	}
+	modelID := a.speakerModelID()
+	if err := s0.SaveSpeakerVectors(session.VectorFile{
+		ModelID: modelID,
+		Vectors: []session.SpeakerVector{
+			{Track: transcript.Them, Speaker: 1, ModelID: modelID, Vector: []float32{1, 0, 0, 0}, SpeechSec: 12, Purity: 0.92},
+			{Track: transcript.Them, Speaker: 2, ModelID: modelID, Vector: []float32{0, 1, 0, 0}, SpeechSec: 65, Purity: 0.90},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.SaveSpeakerVectors(session.VectorFile{
+		ModelID: modelID,
+		Vectors: []session.SpeakerVector{
+			// Novel acoustic condition for Alice (cos ~0.707 < 0.78 novel threshold, > 0.70 auto).
+			{Track: transcript.Them, Speaker: 1, ModelID: modelID, Vector: []float32{0.72, 0.693974, 0, 0}, SpeechSec: 18, Purity: 0.91},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Confirming Speaker 1 on s0 creates a unique Person and enrolls her fingerprint.
+	a.assignSpeakerPerson(s0, transcript.Them, 1, "", "Alice")
+	alice := a.peopleLib().ByName("Alice")
+	if alice == nil || len(alice.Fingerprints) != 1 {
+		t.Fatalf("expected Alice with 1 fingerprint, got %+v", alice)
+	}
+
+	// Enrolling s2's distinct voice condition adds a 2nd fingerprint for Alice.
+	a.assignSpeakerPerson(s2, transcript.Them, 1, alice.ID, "Alice")
+	alice = a.peopleLib().ByID(alice.ID)
+	if len(alice.Fingerprints) != 2 {
+		t.Fatalf("expected 2 distinct fingerprints for Alice, got %d", len(alice.Fingerprints))
+	}
+
+	// Enrolling a duplicate/similar condition on s0 again must not bloat fingerprints.
+	a.assignSpeakerPerson(s0, transcript.Them, 1, alice.ID, "Alice")
+	alice = a.peopleLib().ByID(alice.ID)
+	if len(alice.Fingerprints) != 2 {
+		t.Fatalf("expected still 2 fingerprints for Alice, got %d", len(alice.Fingerprints))
+	}
+
+	// Add Bob via suggestion/auto-tag test on s0.2 and a mid-confidence suggestion on s2.
+	bob, err := a.peopleLib().AddPerson("Bob", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.savePeople()
+
+	// Duplicate rename must fail cleanly with ErrDuplicateName.
+	a.renameKnownPerson(bob.ID, "Alice")
+	if a.personErr == "" {
+		t.Fatal("expected error when renaming Bob to existing Alice")
+	}
+
+	// Valid rename of Alice retroactively resolves and updates formatted transcripts.
+	a.renameKnownPerson(alice.ID, "Alice Cooper")
+	if a.personErr != "" {
+		t.Fatalf("unexpected rename error: %s", a.personErr)
+	}
+	if resolved := a.sessionNames(s0); resolved.Speakers[1] != "Alice Cooper" {
+		t.Fatalf("sessionNames(s0) = %q, want Alice Cooper", resolved.Speakers[1])
+	}
+	if txt, err := s0.Transcript(false); err != nil || !strings.Contains(txt, "Alice Cooper") {
+		t.Fatalf("reformatted transcript missing Alice Cooper: err=%v", err)
+	}
+
+	// People page meeting list: confirmed & auto-tagged included; suggestions excluded.
+	n0 := s0.Names()
+	n0.SetSlot(transcript.Them, 2, "")
+	n0.Meta[transcript.SlotKey(transcript.Them, 2)] = transcript.SpeakerMeta{
+		Candidates: []transcript.SpeakerCandidate{{PersonID: bob.ID, PersonName: bob.Name, Confidence: 55}},
+	}
+	_ = s0.SetNames(n0)
+	a.forget(s0)
+	if got := a.personMeetings(bob.ID); len(got) != 0 {
+		t.Fatalf("suggestions must not appear on People page, got %d", len(got))
+	}
+	// Candidates below 60% must NOT pre-fill inline suggestion or show :accept button.
+	lowCtx := a.testLayoutCtx(t, s0)
+	if _, ok := lowCtx.HitByID("speaker:" + s0.Meta.ID + ":them:2:accept"); ok {
+		t.Fatal("confidence < 60% should not render inline accept button")
+	}
+	// Candidates >= 60% MUST pre-fill inline suggestion and expose :accept + :edit hits.
+	n0.Meta[transcript.SlotKey(transcript.Them, 2)] = transcript.SpeakerMeta{
+		Candidates: []transcript.SpeakerCandidate{{PersonID: bob.ID, PersonName: bob.Name, Confidence: 65}},
+	}
+	_ = s0.SetNames(n0)
+	a.forget(s0)
+	hiCtx := a.testLayoutCtx(t, s0)
+	if _, ok := hiCtx.HitByID("speaker:" + s0.Meta.ID + ":them:2:accept"); !ok {
+		t.Fatal("confidence >= 60% should render inline accept button")
+	}
+	if _, ok := hiCtx.HitByID("speaker:" + s0.Meta.ID + ":them:2:edit"); !ok {
+		t.Fatal("speaker field should expose inline edit icon hit")
+	}
+
+	// Mark s0:2 as auto-tagged for Bob -> must now appear on People page and show "auto-matched".
+	n0.Meta[transcript.SlotKey(transcript.Them, 2)] = transcript.SpeakerMeta{
+		PersonID:   bob.ID,
+		Confidence: 89,
+		AutoTagged: true,
+	}
+	n0.SetSlot(transcript.Them, 2, bob.Name)
+	_ = s0.SetNames(n0)
+	a.forget(s0)
+	if got := a.personMeetings(bob.ID); len(got) != 1 || !got[0].autoTagged {
+		t.Fatalf("auto-tagged meeting should appear on People page: %+v", got)
+	}
+	var autoMatchedText bool
+	autoNode := a.speakersCard(s0)
+	var checkAutoLabel func(ui.Node)
+	checkAutoLabel = func(node ui.Node) {
+		switch v := node.(type) {
+		case ui.VStack:
+			for _, it := range v.Items {
+				checkAutoLabel(it)
+			}
+		case ui.Card:
+			for _, it := range v.Items {
+				checkAutoLabel(it)
+			}
+		case ui.HStack:
+			for _, it := range v.Items {
+				checkAutoLabel(it)
+			}
+		case ui.SettingRow:
+			if strings.Contains(v.Detail, "89% auto-matched") {
+				autoMatchedText = true
+			}
+		}
+	}
+	checkAutoLabel(autoNode)
+	if !autoMatchedText {
+		t.Fatal("expected speaker row detail to contain '89% auto-matched'")
+	}
+
+	// Render People page collapsed by default (no delete button visible) then expanded.
+	a.page = pagePeople
+	collapsedCtx := a.testLayoutCtxPage(t)
+	if _, ok := collapsedCtx.HitByID("person:card:" + alice.ID); !ok {
+		t.Fatal("expected collapsible person:card hit on People page")
+	}
+	if _, ok := collapsedCtx.HitByID("person:del:" + alice.ID); ok {
+		t.Fatal("delete button must stay hidden while person card is collapsed")
+	}
+	a.toggleExpandPerson(alice.ID)
+	expandedCtx := a.testLayoutCtxPage(t)
+	delHit, ok := expandedCtx.HitByID("person:del:" + alice.ID)
+	if !ok {
+		t.Fatal("expected delete button when person card is expanded")
+	}
+	// First click arms confirmButtonAs whose second-stage label is "Click again".
+	delHit.OnClick()
+	btn := a.confirmButtonAs("person:del:"+alice.ID, "Delete", "Click again", false, func() {})
+	if b, ok := btn.(ui.Button); !ok || b.Label != "Click again" {
+		t.Fatalf("expected second-stage confirm label %q, got %+v", "Click again", btn)
+	}
+	if _, err := ui.RenderFrame(a.frame(), 960, 640, 1, "", nil); err != nil {
+		t.Fatalf("render People page: %v", err)
+	}
+
+	// Delete the fingerprint from s0 -> leaves only s2's fingerprint.
+	var s0FP string
+	for _, fp := range alice.Fingerprints {
+		if fp.SessionID == s0.Meta.ID {
+			s0FP = fp.ID
+			break
+		}
+	}
+	if s0FP == "" {
+		t.Fatalf("missing s0 fingerprint: %+v", alice.Fingerprints)
+	}
+	a.deletePersonFingerprint(alice.ID, s0FP)
+	if got := len(a.peopleLib().ByID(alice.ID).Fingerprints); got != 1 {
+		t.Fatalf("after deleting 1 fp, got %d", got)
+	}
+
+	// Deleting a recording preserves Alice's remaining fingerprint and unlinks SessionID.
+	if !a.removeSession(s2) {
+		t.Fatal("removeSession(s2) returned false")
+	}
+	a.reloadSessions()
+	alice = a.peopleLib().ByID(alice.ID)
+	if alice == nil || len(alice.Fingerprints) != 1 || alice.Fingerprints[0].SessionID != "" {
+		t.Fatalf("deleting recording altered fingerprint unexpectedly: %+v", alice)
+	}
+
+	// Delete all known people & voiceprints wipes the library cleanly.
+	a.deleteAllPeople()
+	if len(a.peopleLib().People) != 0 {
+		t.Fatalf("expected 0 people after deleteAllPeople, got %d", len(a.peopleLib().People))
+	}
+}
+
+func (a *App) testLayoutCtx(t *testing.T, s *session.Session) *ui.Ctx {
+	t.Helper()
+	m, err := ui.D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	c := ui.NewCtx(1, m, time.Now(), "", "", nil)
+	c.StartEdit = func(string, string, int) {}
+	ui.Root(c, a.speakersCard(s), 720, 600)
+	return c
+}
+
+func (a *App) testLayoutCtxPage(t *testing.T) *ui.Ctx {
+	t.Helper()
+	m, err := ui.D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	c := ui.NewCtx(1, m, time.Now(), "", "", nil)
+	c.StartEdit = func(string, string, int) {}
+	ui.Root(c, a.peoplePage(), 720, 800)
+	return c
 }

@@ -352,7 +352,7 @@ func (a *App) searchSessions() ([]*session.Session, map[string]string) {
 	var found []*session.Session
 	snippets := map[string]string{}
 	for _, s := range a.listed() {
-		name := strings.ToLower(sessionTitle(s) + " " + sessionWhen(s))
+		name := strings.ToLower(sessionTitle(s) + " " + sessionWhen(s) + " " + speakerSearchNames(a.sessionNames(s)))
 		var text string
 		if a.searchDeep && s.Meta.State == session.Ready {
 			text = a.lowerTranscript(s)
@@ -805,7 +805,7 @@ func (a *App) paragraphs(s *session.Session) []transcript.Paragraph {
 	if err != nil {
 		return nil
 	}
-	p := transcript.Paragraphs(segs, s.Names(), 3*time.Second)
+	p := transcript.Paragraphs(segs, a.sessionNames(s), 3*time.Second)
 	a.paraCache[s.Meta.ID] = p
 	return p
 }
