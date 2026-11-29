@@ -1,0 +1,475 @@
+package app
+
+import (
+	"fmt"
+	"image"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/motivated2die/flit/internal/logx"
+	"github.com/motivated2die/flit/internal/session"
+	"github.com/motivated2die/flit/internal/ui"
+)
+
+type cachedThumb struct {
+	w, h int
+	pix  []byte
+}
+
+type galleryCache struct {
+	dir     string
+	images  []session.NoteImage
+	thumbs  map[string]*cachedThumb // nil entry = load attempted or failed
+	loading map[string]bool
+	state   *ui.GalleryState
+}
+
+func (a *App) initLightbox() {
+	lb, err := ui.NewLightbox()
+	if err != nil {
+		logx.Printf("lightbox unavailable: %v", err)
+		return
+	}
+	lb.Build = a.lightboxView
+	lb.OnStep = a.stepLightbox
+	lb.OnDelete = a.deleteLightboxCurrent
+	lb.OnClose = a.closeLightbox
+	a.lightbox = lb
+}
+
+func (a *App) galleryFor(s *session.Session) *galleryCache {
+	if s == nil {
+		return nil
+	}
+	if a.galleries == nil {
+		a.galleries = map[string]*galleryCache{}
+	}
+	id := s.Meta.ID
+	if gc, ok := a.galleries[id]; ok {
+		return gc
+	}
+	imgs, err := s.Images()
+	if err != nil {
+		logx.Printf("reading gallery of %s: %v", id, err)
+	}
+	gc := &galleryCache{
+		dir:     s.Dir,
+		images:  imgs,
+		thumbs:  map[string]*cachedThumb{},
+		loading: map[string]bool{},
+		state:   &ui.GalleryState{},
+	}
+	a.galleries[id] = gc
+	for _, img := range imgs {
+		a.ensureThumbLoaded(id, s, gc, img)
+	}
+	return gc
+}
+
+func (a *App) dropGallery(id string) {
+	if a.lbSessID == id {
+		a.closeLightbox()
+		if a.lightbox != nil {
+			a.lightbox.Close()
+		}
+	}
+	delete(a.galleries, id)
+}
+
+func (a *App) ensureThumbLoaded(sessID string, s *session.Session, gc *galleryCache, meta session.NoteImage) {
+	if gc == nil || gc.thumbs[meta.ID] != nil || gc.loading[meta.ID] {
+		return
+	}
+	gc.loading[meta.ID] = true
+	go func() {
+		im, err := s.ReadImageThumb(meta)
+		var ct *cachedThumb
+		if err == nil && im != nil {
+			pix, w, h := ui.ImageToBGRA(im)
+			if len(pix) > 0 {
+				ct = &cachedThumb{w: w, h: h, pix: pix}
+			}
+		} else if err != nil {
+			logx.Printf("loading thumbnail %s/%s: %v", sessID, meta.ID, err)
+		}
+		if a.tray == nil {
+			return
+		}
+		a.tray.Post(func() {
+			cur := a.galleries[sessID]
+			if cur == nil {
+				return
+			}
+			delete(cur.loading, meta.ID)
+			if ct != nil {
+				cur.thumbs[meta.ID] = ct
+			}
+			a.invalidate()
+		})
+	}()
+}
+
+// notesGalleryNode builds the horizontal image gallery for s (peek=true on the
+// session page card, peek=false inside FloatWindow's bottom footer). Returns nil
+// when the session has no images so nothing extra takes vertical space.
+func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
+	if s == nil {
+		return nil
+	}
+	gc := a.galleryFor(s)
+	if gc == nil || len(gc.images) == 0 {
+		return nil
+	}
+	items := make([]ui.GalleryItem, len(gc.images))
+	for i, img := range gc.images {
+		tw, th := img.ThumbW, img.ThumbH
+		var pix []byte
+		if ct := gc.thumbs[img.ID]; ct != nil {
+			tw, th, pix = ct.w, ct.h, ct.pix
+		}
+		var ts string
+		if img.HasTime {
+			ts = ui.Clock(img.MeetingAt)
+		}
+		key := "thumb:" + s.Meta.ID + ":" + img.ID
+		pixCopy := pix
+		items[i] = ui.GalleryItem{
+			ID:        img.ID,
+			Key:       key,
+			ThumbW:    tw,
+			ThumbH:    th,
+			Pixels:    func() []byte { return pixCopy },
+			Timestamp: ts,
+		}
+	}
+	id := s.Meta.ID
+	var owner uintptr
+	if peek && a.win != nil {
+		owner = a.win.Hwnd()
+	} else if !peek && a.notesFloat != nil {
+		owner = a.notesFloat.Hwnd()
+	}
+	return ui.ImageGallery{
+		ID:    "gallery:" + id,
+		Items: items,
+		State: gc.state,
+		Peek:  peek,
+		OnOpen: func(idx int) {
+			a.openLightbox(id, idx, owner)
+		},
+	}
+}
+
+func (a *App) sessionForPasteTarget(inFloat bool) *session.Session {
+	if inFloat {
+		if a.pinnedNotes == "" {
+			return nil
+		}
+		if s := a.sessionByID(a.pinnedNotes); s != nil {
+			return s
+		}
+		if a.rec != nil && a.rec.sess != nil && a.rec.sess.Meta.ID == a.pinnedNotes {
+			return a.rec.sess
+		}
+		return nil
+	}
+	id, ok := strings.CutPrefix(a.page, pageSession)
+	if !ok {
+		return nil
+	}
+	if s := a.sessionByID(id); s != nil {
+		return s
+	}
+	if a.rec != nil && a.rec.sess != nil && a.rec.sess.Meta.ID == id {
+		return a.rec.sess
+	}
+	return nil
+}
+
+func (a *App) onWindowDropFiles(paths []string) {
+	if s := a.sessionForPasteTarget(false); s != nil {
+		a.ingestImages(s, nil, paths)
+	}
+}
+
+func (a *App) onWindowPasteImage(img image.Image, files []string) {
+	if s := a.sessionForPasteTarget(false); s != nil {
+		a.ingestImages(s, img, files)
+	}
+}
+
+func (a *App) onFloatDropFiles(paths []string) {
+	if s := a.sessionForPasteTarget(true); s != nil {
+		a.ingestImages(s, nil, paths)
+	}
+}
+
+func (a *App) onFloatPasteImage(img image.Image, files []string) {
+	if s := a.sessionForPasteTarget(true); s != nil {
+		a.ingestImages(s, img, files)
+	}
+}
+
+func (a *App) currentMeetingTime(s *session.Session) (time.Duration, bool) {
+	if a.isRecording(s) && a.rec != nil {
+		return time.Since(a.rec.started), true
+	}
+	return 0, false
+}
+
+// ingestImages compresses, encrypts, and stores clipboard screenshots or dropped
+// image files in s on a background goroutine, then updates the gallery and scrolls
+// to the right edge.
+func (a *App) ingestImages(s *session.Session, pastedImg image.Image, filePaths []string) {
+	if s == nil || !a.vaultReady() {
+		return
+	}
+	var validFiles []string
+	for _, p := range filePaths {
+		if session.IsSupportedImageFile(p) {
+			validFiles = append(validFiles, p)
+		}
+	}
+	if pastedImg == nil && len(validFiles) == 0 {
+		return
+	}
+
+	meetingAt, hasTime := a.currentMeetingTime(s)
+	sessCopy := &session.Session{Dir: s.Dir, Meta: s.Meta}
+	sessID := s.Meta.ID
+
+	go func() {
+		type stored struct {
+			meta  session.NoteImage
+			thumb *cachedThumb
+		}
+		var added []stored
+		storeOne := func(im image.Image) {
+			if im == nil {
+				return
+			}
+			meta, err := sessCopy.AddImage(im, meetingAt, hasTime)
+			if err != nil {
+				logx.Printf("adding image to %s: %v", sessID, err)
+				return
+			}
+			var ct *cachedThumb
+			if th, err := sessCopy.ReadImageThumb(meta); err == nil && th != nil {
+				pix, w, h := ui.ImageToBGRA(th)
+				if len(pix) > 0 {
+					ct = &cachedThumb{w: w, h: h, pix: pix}
+				}
+			}
+			added = append(added, stored{meta: meta, thumb: ct})
+			logx.Printf("notes image added to %s: %s (%dx%d)", sessID, meta.ID, meta.Width, meta.Height)
+		}
+
+		if pastedImg != nil {
+			storeOne(pastedImg)
+		}
+		for _, path := range validFiles {
+			im, err := decodeSupportedImageFile(path)
+			if err != nil {
+				logx.Printf("decoding dropped image for %s: %v", sessID, err)
+				continue
+			}
+			storeOne(im)
+		}
+		if len(added) == 0 || a.tray == nil {
+			return
+		}
+		a.tray.Post(func() {
+			gc := a.galleryFor(sessCopy)
+			seen := make(map[string]bool, len(gc.images))
+			for _, cur := range gc.images {
+				seen[cur.ID] = true
+			}
+			for _, item := range added {
+				if !seen[item.meta.ID] {
+					gc.images = append(gc.images, item.meta)
+					seen[item.meta.ID] = true
+				}
+				if item.thumb != nil {
+					gc.thumbs[item.meta.ID] = item.thumb
+				}
+			}
+			gc.state.ScrollToEnd = true
+			a.reloadSessions()
+			a.invalidate()
+		})
+	}()
+}
+
+func decodeSupportedImageFile(path string) (image.Image, error) {
+	const maxBytes = 64 << 20
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > maxBytes {
+		return nil, session.ErrInvalidImage
+	}
+	if len(data) >= 2 && data[0] == 'B' && data[1] == 'M' {
+		return ui.DecodeBMP(data)
+	}
+	return session.DecodeImageBytes(data)
+}
+
+func (a *App) openLightbox(sessID string, idx int, ownerHwnd uintptr) {
+	gc := a.galleries[sessID]
+	if gc == nil || len(gc.images) == 0 {
+		return
+	}
+	idx = max(0, min(len(gc.images)-1, idx))
+	a.lbSessID = sessID
+	a.lbIndex = idx
+	a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = "", 0, 0, nil
+	a.loadLightboxFull(sessID, gc.images[idx])
+	if a.lightbox != nil {
+		a.lightbox.Open(ownerHwnd)
+	}
+}
+
+func (a *App) lightboxView() (img ui.LightboxImage, index, total int, ok bool) {
+	if a.lbSessID == "" {
+		return ui.LightboxImage{}, 0, 0, false
+	}
+	gc := a.galleries[a.lbSessID]
+	if gc == nil || len(gc.images) == 0 {
+		return ui.LightboxImage{}, 0, 0, false
+	}
+	idx := max(0, min(len(gc.images)-1, a.lbIndex))
+	meta := gc.images[idx]
+	fullKey := "full:" + a.lbSessID + ":" + meta.ID
+
+	caption := fmt.Sprintf("%d / %d", idx+1, len(gc.images))
+	if meta.HasTime {
+		caption += " · " + ui.Clock(meta.MeetingAt)
+	} else if !meta.AddedAt.IsZero() {
+		caption += " · " + meta.AddedAt.Local().Format("15:04")
+	}
+
+	if a.lbFullKey == fullKey && len(a.lbFullPix) > 0 && a.lbFullW > 0 && a.lbFullH > 0 {
+		pix := a.lbFullPix
+		return ui.LightboxImage{
+			Key:     fullKey,
+			W:       a.lbFullW,
+			H:       a.lbFullH,
+			Pixels:  func() []byte { return pix },
+			Caption: caption,
+		}, idx, len(gc.images), true
+	}
+
+	if ct := gc.thumbs[meta.ID]; ct != nil && len(ct.pix) > 0 {
+		pix := ct.pix
+		return ui.LightboxImage{
+			Key:     "thumb:" + a.lbSessID + ":" + meta.ID,
+			W:       ct.w,
+			H:       ct.h,
+			Pixels:  func() []byte { return pix },
+			Caption: caption,
+		}, idx, len(gc.images), true
+	}
+
+	return ui.LightboxImage{Caption: caption}, idx, len(gc.images), true
+}
+
+func (a *App) stepLightbox(delta int) {
+	gc := a.galleries[a.lbSessID]
+	if gc == nil || len(gc.images) == 0 {
+		return
+	}
+	next := max(0, min(len(gc.images)-1, a.lbIndex+delta))
+	if next == a.lbIndex {
+		return
+	}
+	a.lbIndex = next
+	a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = "", 0, 0, nil
+	a.loadLightboxFull(a.lbSessID, gc.images[next])
+	if a.lightbox != nil {
+		a.lightbox.Refresh()
+	}
+}
+
+func (a *App) deleteLightboxCurrent() {
+	sessID := a.lbSessID
+	gc := a.galleries[sessID]
+	if gc == nil || len(gc.images) == 0 {
+		return
+	}
+	idx := max(0, min(len(gc.images)-1, a.lbIndex))
+	target := gc.images[idx]
+	s := &session.Session{Dir: gc.dir}
+	if err := s.DeleteImage(target.ID); err != nil {
+		logx.Printf("deleting notes image %s/%s: %v", sessID, target.ID, err)
+		return
+	}
+	delete(gc.thumbs, target.ID)
+	gc.images = append(gc.images[:idx], gc.images[idx+1:]...)
+	a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = "", 0, 0, nil
+	logx.Printf("notes image deleted from %s: %s", sessID, target.ID)
+
+	if len(gc.images) == 0 {
+		a.closeLightbox()
+		if a.lightbox != nil {
+			a.lightbox.Close()
+		}
+	} else {
+		if idx >= len(gc.images) {
+			idx = len(gc.images) - 1
+		}
+		a.lbIndex = idx
+		a.loadLightboxFull(sessID, gc.images[idx])
+		if a.lightbox != nil {
+			a.lightbox.Refresh()
+		}
+	}
+	a.reloadSessions()
+	a.invalidate()
+}
+
+func (a *App) closeLightbox() {
+	a.lbSessID = ""
+	a.lbIndex = 0
+	a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = "", 0, 0, nil
+}
+
+func (a *App) loadLightboxFull(sessID string, meta session.NoteImage) {
+	gc := a.galleries[sessID]
+	if gc == nil || a.tray == nil {
+		return
+	}
+	key := "full:" + sessID + ":" + meta.ID
+	s := &session.Session{Dir: gc.dir}
+	go func() {
+		im, err := s.ReadImageFull(meta)
+		if err != nil {
+			logx.Printf("decoding full image %s/%s: %v", sessID, meta.ID, err)
+			return
+		}
+		pix, w, h := ui.ImageToBGRA(im)
+		if len(pix) == 0 {
+			return
+		}
+		a.tray.Post(func() {
+			if a.lbSessID != sessID {
+				return
+			}
+			curGC := a.galleries[sessID]
+			if curGC == nil || a.lbIndex < 0 || a.lbIndex >= len(curGC.images) || curGC.images[a.lbIndex].ID != meta.ID {
+				return
+			}
+			a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = key, w, h, pix
+			if a.lightbox != nil && a.lightbox.Visible() {
+				a.lightbox.Refresh()
+			}
+		})
+	}()
+}

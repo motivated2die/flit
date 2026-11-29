@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
 	"io"
 	"math"
 	"os"
@@ -433,6 +435,15 @@ func TestEndToEndEncryptedLifecycleExportImportAndAudioDecode(t *testing.T) {
 	if err := s.SaveNotes(notes.Parse("## Notes\n- Ship Helios on Monday")); err != nil {
 		t.Fatal(err)
 	}
+	shot := image.NewNRGBA(image.Rect(0, 0, 320, 200))
+	for y := range 200 {
+		for x := range 320 {
+			shot.SetNRGBA(x, y, color.NRGBA{R: 40, G: 110, B: 220, A: 255})
+		}
+	}
+	if _, err := s.AddImage(shot, 95*time.Second, true); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SaveSummary("Executive summary: Helios approved.", session.SummaryInfo{Model: "qwen3.5-4b", Written: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -591,6 +602,14 @@ func TestEndToEndEncryptedLifecycleExportImportAndAudioDecode(t *testing.T) {
 	pcm, err := track.ReadAllMono(rs.Path(session.MeM4A), 16000)
 	if err != nil || len(pcm) < 12000 {
 		t.Fatalf("ReadAllMono on restored encrypted M4A: len=%d err=%v", len(pcm), err)
+	}
+	// Verify restored encrypted notes screenshot decodes cleanly.
+	rImgs, err := rs.Images()
+	if err != nil || len(rImgs) != 1 || !rImgs[0].HasTime {
+		t.Fatalf("restored Images = %+v err=%v", rImgs, err)
+	}
+	if im, err := rs.ReadImageFull(rImgs[0]); err != nil || im.Bounds().Dx() != 320 {
+		t.Fatalf("restored ReadImageFull = %v err=%v", im, err)
 	}
 }
 

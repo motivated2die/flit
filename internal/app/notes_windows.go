@@ -1,6 +1,7 @@
 package app
 
 import (
+	"image"
 	"strings"
 	"time"
 
@@ -112,6 +113,7 @@ func (a *App) dropNotes(id string) {
 		ns.timer.Stop()
 	}
 	delete(a.notes, id)
+	a.dropGallery(id)
 }
 
 // pinNotes pops recording s's notes out into the always-on-top floating panel
@@ -277,16 +279,25 @@ func (a *App) pinnedNotesNode() ui.Node {
 	}
 	id := s.Meta.ID
 	return ui.NotesEditor{
-		ID:          "float:" + id,
-		Ed:          ns.ed,
-		Placeholder: notesPlaceholder,
-		Focus:       focus,
-		Toolbar:     true,
-		Pinned:      true,
-		OnPin:       a.unpinNotes,
-		MinH:        140,
-		OnChange:    func() { a.notesChanged(id) },
+		ID:           "float:" + id,
+		Ed:           ns.ed,
+		Placeholder:  notesPlaceholder,
+		Focus:        focus,
+		Toolbar:      true,
+		Pinned:       true,
+		OnPin:        a.unpinNotes,
+		MinH:         140,
+		OnChange:     func() { a.notesChanged(id) },
+		OnPasteImage: func(img image.Image, files []string) { a.ingestImages(s, img, files) },
 	}
+}
+
+func (a *App) pinnedNotesFooter() ui.Node {
+	s := a.sessionForPasteTarget(true)
+	if s == nil {
+		return nil
+	}
+	return a.notesGalleryNode(s, false)
 }
 
 // openNotes shows s's page ready to type in (the notch's and Home's Notes
@@ -345,11 +356,16 @@ func (a *App) notesSection(s *session.Session, caption bool) []ui.Node {
 		minH = 360
 	}
 	card := ui.Card{Items: []ui.Node{ui.NotesEditor{ID: "notes:" + id, Ed: ns.ed, Placeholder: notesPlaceholder,
-		Focus: focus, Toolbar: true, OnPin: func() { a.pinNotes(s) }, MinH: minH, OnChange: func() { a.notesChanged(id) }}}}
-	if !caption {
-		return []ui.Node{card}
+		Focus: focus, Toolbar: true, OnPin: func() { a.pinNotes(s) }, MinH: minH, OnChange: func() { a.notesChanged(id) },
+		OnPasteImage: func(img image.Image, files []string) { a.ingestImages(s, img, files) }}}}
+	var notesNode ui.Node = card
+	if gallery := a.notesGalleryNode(s, true); gallery != nil {
+		notesNode = ui.VStack{Gap: 0, Items: []ui.Node{card, gallery}}
 	}
-	return []ui.Node{ui.CaptionRow{Text: "Notes", Right: right}, card}
+	if !caption {
+		return []ui.Node{notesNode}
+	}
+	return []ui.Node{ui.CaptionRow{Text: "Notes", Right: right}, notesNode}
 }
 
 // copyNotes copies all of recording id's notes: Markdown (with HTML for

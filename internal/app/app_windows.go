@@ -148,6 +148,13 @@ type App struct {
 	sumRun             *summaryRun            // the summary being written
 	sumErr             map[string]string      // why a recording's last summary failed
 	sumInstr           map[string]string      // the extra instruction typed, per recording
+	galleries          map[string]*galleryCache
+	lightbox           *ui.Lightbox
+	lbSessID           string
+	lbIndex            int
+	lbFullKey          string
+	lbFullW, lbFullH   int
+	lbFullPix          []byte
 	focusNotes         string
 	focusTitle         string            // the same for a recording's title field
 	pinnedNotes        string            // session ID shown in notesFloat ("" when not pinned)
@@ -486,6 +493,10 @@ func (a *App) save() {
 
 func (a *App) quit() {
 	logx.Printf("quit")
+	if a.lightbox != nil {
+		a.lightbox.Destroy()
+		a.lightbox = nil
+	}
 	if a.notesFloat != nil {
 		a.notesFloat.Hide()
 	}
@@ -505,6 +516,10 @@ func (a *App) shutdown() {
 		return
 	default:
 		close(shutdownOnce)
+	}
+	if a.lightbox != nil {
+		a.lightbox.Destroy()
+		a.lightbox = nil
 	}
 	if a.watcher != nil {
 		a.watcher.Stop()

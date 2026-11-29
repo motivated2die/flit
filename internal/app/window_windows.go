@@ -49,6 +49,8 @@ func (a *App) initWindow() {
 	w.Build = a.frame
 	w.OnEscape = a.closePopover
 	w.OnBack = a.navigateBack
+	w.OnDropFiles = a.onWindowDropFiles
+	w.OnPasteImage = a.onWindowPasteImage
 	w.OnHide = func() {
 		a.saveAllNotes()
 		a.syncMeters()
@@ -60,11 +62,15 @@ func (a *App) initWindow() {
 		logx.Printf("floating notes window unavailable: %v", err)
 	} else {
 		fw.Build = a.pinnedNotesNode
+		fw.BuildFooter = a.pinnedNotesFooter
 		fw.OnClose = a.unpinNotes
 		fw.OnDragMove = a.onFloatDragMove
 		fw.OnDragEnd = a.onFloatDragEnd
+		fw.OnDropFiles = a.onFloatDropFiles
+		fw.OnPasteImage = a.onFloatPasteImage
 		a.notesFloat = fw
 	}
+	a.initLightbox()
 }
 
 // openWindow shows the main window. If notes are currently pinned in the
