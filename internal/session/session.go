@@ -43,6 +43,7 @@ const (
 	SpeakerVectorsFile = "speaker_vectors.json" // extracted speaker embedding vectors (no audio)
 	NotesFile          = "notes.md"             // the user's notes (Markdown)
 	NotesTimesFile     = "notes.json"           // when each line of the notes was typed
+	ImagesFile         = "images.json"          // screenshots / images attached to notes
 	SummaryFile        = "summary.md"           // the summary written on request
 	SummaryInfoFile    = "summary.json"         // how it was written
 )

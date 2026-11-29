@@ -36,6 +36,7 @@ var wholeSessionFiles = map[string]bool{
 	"speaker_vectors.json": true,
 	"notes.md":             true,
 	"notes.json":           true,
+	"images.json":          true,
 	"summary.md":           true,
 	"summary.json":         true,
 }
@@ -105,7 +106,7 @@ func MigrateDir(dataDir string, v *Vault, skipSessionIDs map[string]bool) (int, 
 			var did bool
 			var ferr error
 			switch {
-			case wholeSessionFiles[name]:
+			case wholeSessionFiles[name] || strings.HasSuffix(name, ".flimg"):
 				did, ferr = migrateWholeFile(p, v)
 			case chunkedSessionFiles[name]:
 				did, ferr = migrateChunkedFile(p, v)
