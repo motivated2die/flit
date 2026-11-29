@@ -168,6 +168,18 @@ func TestVaultUIPagesRender(t *testing.T) {
 	a.cfg.LightTheme = prevLight
 	ui.SetTheme(prevLight)
 
+	// Verify all three setup steps share the exact same MaxW so cards/boxes align consistently.
+	for _, step := range []int{welcomeStepName, welcomeStepRecovery, welcomeStepSetup} {
+		a.welcomeStep = step
+		st, ok := a.welcomePage().(ui.VStack)
+		if !ok {
+			t.Fatalf("welcomeStep %d root is %T, want ui.VStack", step, a.welcomePage())
+		}
+		if st.MaxW != welcomeMaxW {
+			t.Fatalf("welcomeStep %d MaxW = %v, want %v", step, st.MaxW, welcomeMaxW)
+		}
+	}
+
 	a.welcomeStep = welcomeStepImport
 	a.importZipPath = filepath.Join(t.TempDir(), "flit-backup-2026-11-28.zip")
 	a.importInfo = vault.ArchiveInfo{

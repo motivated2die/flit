@@ -24,6 +24,10 @@ const (
 	welcomeStepRecovery = 1 // Step 2 of 3: Let's keep things safe[, FirstName] + Recovery key
 	welcomeStepSetup    = 2 // Step 3 of 3: Almost done + Language, AutoStart, Model downloads
 	welcomeStepImport   = 3 // Import from encrypted archive sub-view
+
+	// welcomeMaxW keeps cards and content widths consistent across all onboarding
+	// and unlock views (logical px).
+	welcomeMaxW float32 = 580
 )
 
 // vaultState tracks whether flit's encrypted vault is unlocked or awaiting setup/recovery.
@@ -538,7 +542,7 @@ func (a *App) welcomeIntroStep() ui.Node {
 					ID:          "welcome:name:first",
 					Value:       a.cfg.FirstName,
 					Placeholder: "First name",
-					W:           200,
+					W:           265,
 					MaxLen:      40,
 					TabNext:     "welcome:name:last",
 					OnChange: func(t string) {
@@ -551,7 +555,7 @@ func (a *App) welcomeIntroStep() ui.Node {
 					ID:          "welcome:name:last",
 					Value:       a.cfg.LastName,
 					Placeholder: "Last name",
-					W:           200,
+					W:           265,
 					MaxLen:      40,
 					TabPrev:     "welcome:name:first",
 					OnChange: func(t string) {
@@ -585,7 +589,7 @@ func (a *App) welcomeIntroStep() ui.Node {
 			}},
 		}},
 	)
-	return ui.VStack{Gap: 12, MaxW: 520, Items: items}
+	return ui.VStack{Gap: 12, MaxW: welcomeMaxW, Items: items}
 }
 
 func (a *App) welcomeIntroFooter() ui.Node {
@@ -618,7 +622,7 @@ func (a *App) welcomeRecoveryStep() ui.Node {
 		copyGlyph = ui.GlyphCheck
 	}
 
-	toggleDetail := "Required before continuing — flit cannot recover your key if it is lost"
+	toggleDetail := "Required before continuing. Flit cannot recover a lost key."
 	if a.setupKeySavedPath != "" {
 		toggleDetail = "Saved to " + shortenPath(a.setupKeySavedPath)
 	}
@@ -670,7 +674,7 @@ func (a *App) welcomeRecoveryStep() ui.Node {
 		)
 	}
 	items = append(items, ui.Space(4), ui.HStack{Gap: 10, Center: true, Items: navButtons})
-	return ui.VStack{Gap: 12, MaxW: 540, Items: items}
+	return ui.VStack{Gap: 12, MaxW: welcomeMaxW, Items: items}
 }
 
 func (a *App) welcomeSetupStep() ui.Node {
@@ -717,7 +721,7 @@ func (a *App) welcomeSetupStep() ui.Node {
 		ui.Para{Text: "Downloaded once and kept on this PC. Any remaining downloads continue in the background after you launch.", Muted: true, Center: true},
 		ui.Group(a.modelCards(false)),
 	)
-	return ui.VStack{Gap: 12, MaxW: 580, Items: items}
+	return ui.VStack{Gap: 12, MaxW: welcomeMaxW, Items: items}
 }
 
 func (a *App) welcomeImportStep() ui.Node {
@@ -780,14 +784,14 @@ func (a *App) welcomeImportStep() ui.Node {
 			ui.Button{ID: "import:go", Label: goLabel, Glyph: ui.GlyphCheck, Primary: true, Disabled: a.importBusy || strings.TrimSpace(a.importCode) == "", OnClick: a.runImportArchive},
 		}},
 	)
-	return ui.VStack{Gap: 12, MaxW: 540, Items: items}
+	return ui.VStack{Gap: 12, MaxW: welcomeMaxW, Items: items}
 }
 
 // --- Unlock / Recovery Page -----------------------------------------------
 
 func (a *App) unlockPage() ui.Node {
 	if a.vaultState == vaultMissingData {
-		return ui.VStack{Gap: 12, MaxW: 540, Items: []ui.Node{
+		return ui.VStack{Gap: 12, MaxW: welcomeMaxW, Items: []ui.Node{
 			ui.Space(24),
 			ui.Label{Text: "Recovery needed", Title: true, Center: true},
 			ui.Para{Text: "Encrypted meetings were found in " + shortenPath(a.dataDir) + ", but the vault key file (vault.json) is missing. To protect your data, flit will not overwrite it.", Muted: true, Center: true},
@@ -841,7 +845,7 @@ func (a *App) unlockPage() ui.Node {
 			ui.Button{ID: "unlock:go", Label: "Unlock", Glyph: ui.GlyphCheck, Primary: true, Disabled: strings.TrimSpace(a.unlockCode) == "", OnClick: a.runUnlockWithRecovery},
 		}},
 	)
-	return ui.VStack{Gap: 12, MaxW: 540, Items: items}
+	return ui.VStack{Gap: 12, MaxW: welcomeMaxW, Items: items}
 }
 
 // --- Settings → Encryption & backup ---------------------------------------
