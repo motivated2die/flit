@@ -15,14 +15,15 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 	c := ctx("", nil)
 	anims := &ButtonAnims{}
 	c.Buttons = anims
-	var stepped, deleted, closed int
-	layoutLightbox(c, 1280, 720, img, 1, 3, false, 1,
+	var stepped, copied, deleted, closed int
+	layoutLightbox(c, 1280, 720, img, 1, 3, false, false, 1,
 		func(d int) { stepped += d },
+		func() { copied++ },
 		func() { deleted++ },
 		func() { closed++ },
 	)
 
-	for _, id := range []string{"lb:backdrop", "lb:image", "lb:prev", "lb:next", "lb:close", "lb:delete"} {
+	for _, id := range []string{"lb:backdrop", "lb:image", "lb:prev", "lb:next", "lb:close", "lb:copy", "lb:delete"} {
 		if _, ok := c.HitByID(id); !ok {
 			t.Fatalf("missing hitbox %q", id)
 		}
@@ -31,8 +32,13 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 	hPrev, _ := c.HitByID("lb:prev")
 	hNext, _ := c.HitByID("lb:next")
 	hClose, _ := c.HitByID("lb:close")
+	hCopy, _ := c.HitByID("lb:copy")
 	hDel, _ := c.HitByID("lb:delete")
 	hImg, _ := c.HitByID("lb:image")
+
+	if hDel.R.R >= hCopy.R.L || hCopy.R.R >= hClose.R.L {
+		t.Fatalf("top-right button order invalid: delete=%v copy=%v close=%v", hDel.R, hCopy.R, hClose.R)
+	}
 
 	hPrev.OnClick()
 	hNext.OnClick()
@@ -41,9 +47,10 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 		t.Fatalf("stepped=%d closed=%d", stepped, closed)
 	}
 	hClose.OnClick()
+	hCopy.OnClick()
 	hDel.OnClick()
-	if closed != 1 || deleted != 1 {
-		t.Fatalf("closed=%d deleted=%d", closed, deleted)
+	if closed != 1 || copied != 1 || deleted != 1 {
+		t.Fatalf("closed=%d copied=%d deleted=%d", closed, copied, deleted)
 	}
 
 	gotRatio := hImg.R.W() / hImg.R.H()
@@ -54,7 +61,7 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 
 	// Subtle open zoom animation: openEase=0 scales image to 0.95x centered on settled rect.
 	cZoom := ctx("", nil)
-	layoutLightbox(cZoom, 1280, 720, img, 1, 3, false, 0, nil, nil, nil)
+	layoutLightbox(cZoom, 1280, 720, img, 1, 3, false, false, 0, nil, nil, nil, nil)
 	hImgZoom, _ := cZoom.HitByID("lb:image")
 	if !cZoom.AnimatingFast {
 		t.Fatal("expected AnimatingFast during lightbox open transition")
@@ -68,10 +75,10 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 		t.Fatalf("zoom center shifted: settled=(%v,%v) zoom=(%v,%v)", cxSettled, cySettled, cxZoom, cyZoom)
 	}
 
-	// Morphing delete button -> "Click again" triggers width spring & icon slide animation.
+	// Morphing copy -> check and delete -> "Click again" triggers width spring & icon slide animation.
 	cMorph := NewCtx(1, fakeMetrics{}, time.Now().Add(20*time.Millisecond), "", "", nil)
 	cMorph.Buttons = anims
-	layoutLightbox(cMorph, 1280, 720, img, 0, 1, true, 1, nil, func() {}, func() {})
+	layoutLightbox(cMorph, 1280, 720, img, 0, 1, true, true, 1, nil, func() {}, func() {}, func() {})
 	if _, ok := cMorph.HitByID("lb:prev"); ok {
 		t.Fatal("prev chevron should not exist for single image")
 	}
@@ -79,11 +86,11 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 		t.Fatal("next chevron should not exist for single image")
 	}
 	if !cMorph.AnimatingFast {
-		t.Fatal("expected ButtonAnims morph animation on delete confirm state change")
+		t.Fatal("expected ButtonAnims morph animation on delete/copy confirm state change")
 	}
 	cSettled := NewCtx(1, fakeMetrics{}, cMorph.Now.Add(200*time.Millisecond), "", "", nil)
 	cSettled.Buttons = anims
-	layoutLightbox(cSettled, 1280, 720, img, 0, 1, true, 1, nil, func() {}, func() {})
+	layoutLightbox(cSettled, 1280, 720, img, 0, 1, true, true, 1, nil, func() {}, func() {}, func() {})
 	rec := &recorder{}
 	cSettled.Paint(rec)
 	joined := strings.Join(rec.texts, "|")

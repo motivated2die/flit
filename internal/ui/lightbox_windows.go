@@ -31,11 +31,13 @@ type Lightbox struct {
 	buttons        ButtonAnims
 	animating      bool
 	openedAt       time.Time
+	copiedAt       time.Time
 	confirmDel     bool
 	confirmAt      time.Time
 
 	Build    func() (img LightboxImage, index, total int, ok bool)
 	OnStep   func(delta int)
+	OnCopy   func()
 	OnDelete func()
 	OnClose  func()
 }
@@ -43,9 +45,11 @@ type Lightbox struct {
 const (
 	lightboxClass            = "flit.Lightbox"
 	lightboxDeleteConfirmAge = 5 * time.Second
+	lightboxCopiedFor        = 2 * time.Second
 	lightboxOpenDur          = 150 * time.Millisecond
 	timerLightboxAnim        = 10
 	timerLightboxConfirm     = 11
+	timerLightboxCopied      = 12
 )
 
 var (
@@ -99,6 +103,7 @@ func (lb *Lightbox) Open(ownerHwnd uintptr) {
 	lb.hover, lb.pressed = "", ""
 	lb.confirmDel = false
 	lb.buttons = ButtonAnims{}
+	lb.copiedAt = time.Time{}
 	lb.openedAt = time.Now()
 	lb.syncMonitor(ownerHwnd)
 	lb.Refresh()
@@ -114,6 +119,7 @@ func (lb *Lightbox) Close() {
 	}
 	lb.stopTimers()
 	lb.openedAt = time.Time{}
+	lb.copiedAt = time.Time{}
 	lb.confirmDel = false
 	lb.hover, lb.pressed = "", ""
 	lb.buttons = ButtonAnims{}
@@ -151,6 +157,19 @@ func (lb *Lightbox) stopTimers() {
 		procKillTimer.Call(lb.hwnd, timerLightboxAnim)
 	}
 	procKillTimer.Call(lb.hwnd, timerLightboxConfirm)
+	procKillTimer.Call(lb.hwnd, timerLightboxCopied)
+}
+
+func (lb *Lightbox) triggerCopy() {
+	if lb == nil || lb.OnCopy == nil {
+		return
+	}
+	lb.OnCopy()
+	lb.copiedAt = time.Now()
+	if lb.hwnd != 0 {
+		procSetTimer.Call(lb.hwnd, timerLightboxCopied, uintptr(lightboxCopiedFor/time.Millisecond), 0)
+	}
+	lb.Refresh()
 }
 
 // Refresh re-renders the lightbox and updates the layered window immediately.
@@ -170,6 +189,9 @@ func (lb *Lightbox) Refresh() {
 	if lb.confirmDel && time.Since(lb.confirmAt) >= lightboxDeleteConfirmAge {
 		lb.confirmDel = false
 	}
+	if !lb.copiedAt.IsZero() && time.Since(lb.copiedAt) >= lightboxCopiedFor {
+		lb.copiedAt = time.Time{}
+	}
 
 	openEase := float32(1)
 	if !lb.openedAt.IsZero() {
@@ -181,16 +203,24 @@ func (lb *Lightbox) Refresh() {
 		}
 	}
 
+	var onCopy func()
+	if lb.OnCopy != nil {
+		onCopy = lb.triggerCopy
+	}
+	copied := !lb.copiedAt.IsZero()
+
 	c := NewCtx(lb.scale, lb.metrics, time.Now(), lb.hover, lb.pressed, nil)
 	c.Buttons = &lb.buttons
 	c.Shift = keyDown(vkShift)
-	layoutLightbox(c, float32(lb.surf.W), float32(lb.surf.H), img, idx, total, lb.confirmDel, openEase,
+	layoutLightbox(c, float32(lb.surf.W), float32(lb.surf.H), img, idx, total, lb.confirmDel, copied, openEase,
 		func(d int) {
 			lb.confirmDel = false
+			lb.copiedAt = time.Time{}
 			if lb.OnStep != nil {
 				lb.OnStep(d)
 			}
 		},
+		onCopy,
 		func() {
 			if lb.ShiftDeleteActive() || lb.confirmDel {
 				lb.confirmDel = false
@@ -226,6 +256,9 @@ func (lb *Lightbox) Refresh() {
 	}
 	if !lb.confirmDel && lb.hwnd != 0 {
 		procKillTimer.Call(lb.hwnd, timerLightboxConfirm)
+	}
+	if lb.copiedAt.IsZero() && lb.hwnd != 0 {
+		procKillTimer.Call(lb.hwnd, timerLightboxCopied)
 	}
 
 	p, err := BeginWith(lb.surf, ColorF{0, 0, 0, 0})
@@ -296,10 +329,10 @@ func (lb *Lightbox) present(openEase float32) {
 }
 
 // layoutLightbox populates c with the fullscreen backdrop, centered image, standard
-// morphing Button controls (prev/next chevrons, delete with "Click again", close),
-// and bottom caption pill. Extracted so layout and animations can be tested headlessly.
-func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, confirmDel bool, openEase float32,
-	onStep func(int), onDelete func(), onClose func()) {
+// morphing Button controls (prev/next chevrons, delete with "Click again", copy,
+// close), and bottom caption pill. Extracted so layout and animations can be tested headlessly.
+func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, confirmDel, copied bool, openEase float32,
+	onStep func(int), onCopy, onDelete, onClose func()) {
 	full := RectF{0, 0, w, h}
 	c.Draw(func(cv Canvas) {
 		cv.RoundRect(full, 0, ColorF{0.03, 0.03, 0.04, 0.84})
@@ -371,7 +404,7 @@ func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, c
 		nextBtn.Layout(c, w-btnMargin-nw, h/2-nw/2, nw)
 	}
 
-	// Top-right standard close and 2-click morphing delete buttons.
+	// Top-right standard close, copy image, and 2-click morphing delete buttons.
 	topY := c.Px(20)
 	rightX := w - c.Px(22)
 
@@ -384,6 +417,22 @@ func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, c
 	cw := closeBtn.Width(c)
 	closeBtn.Layout(c, rightX-cw, topY, cw)
 	rightX -= cw + c.Px(10)
+
+	if onCopy != nil {
+		copyGlyph := GlyphCopy
+		if copied {
+			copyGlyph = GlyphCheck
+		}
+		copyBtn := Button{
+			ID:       "lb:copy",
+			MorphKey: "lb:copy",
+			Glyph:    copyGlyph,
+			OnClick:  onCopy,
+		}
+		cpw := copyBtn.Width(c)
+		copyBtn.Layout(c, rightX-cpw, topY, cpw)
+		rightX -= cpw + c.Px(10)
+	}
 
 	if onDelete != nil {
 		delBtn := Button{
@@ -436,6 +485,14 @@ func lightboxProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 			procKillTimer.Call(hwnd, timerLightboxConfirm)
 			if lb.confirmDel {
 				lb.confirmDel = false
+				if lb.Visible() {
+					lb.Refresh()
+				}
+			}
+		case timerLightboxCopied:
+			procKillTimer.Call(hwnd, timerLightboxCopied)
+			if !lb.copiedAt.IsZero() {
+				lb.copiedAt = time.Time{}
 				if lb.Visible() {
 					lb.Refresh()
 				}
@@ -517,16 +574,23 @@ func lightboxProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 			return 0
 		case vkLeft:
 			lb.confirmDel = false
+			lb.copiedAt = time.Time{}
 			if lb.OnStep != nil {
 				lb.OnStep(-1)
 			}
 			return 0
 		case vkRight:
 			lb.confirmDel = false
+			lb.copiedAt = time.Time{}
 			if lb.OnStep != nil {
 				lb.OnStep(+1)
 			}
 			return 0
+		case 'C':
+			if keyDown(vkControl) && !keyDown(vkMenu) {
+				lb.triggerCopy()
+				return 0
+			}
 		}
 	}
 	return defWindowProc(hwnd, m, wp, lp)

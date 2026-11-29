@@ -150,6 +150,36 @@ func TestMenuButtonOpenClickAndBackdropClose(t *testing.T) {
 	}
 }
 
+func TestMenuButtonAlignRightAnchorsFlushWithRightEdge(t *testing.T) {
+	mb := MenuButton{
+		ID:         "notes:copy:1",
+		Label:      "Copy",
+		Glyph:      GlyphCopy,
+		Small:      true,
+		Chevron:    true,
+		AlignRight: true,
+		Open:       true,
+		OnToggle:   func() {},
+		Items: []MenuOption{
+			{ID: "md", Label: "Markdown", OnClick: func() {}},
+			{ID: "rich-images", Label: "Rich text with images", Detail: "Word, OneNote", OnClick: func() {}},
+		},
+	}
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	Root(c, CaptionRow{Text: "Notes", Right: mb}, 700, 400)
+	btnHit, ok := c.HitByID("notes:copy:1")
+	if !ok {
+		t.Fatal("missing notes:copy:1 button")
+	}
+	popHit, ok := c.HitByID("notes:copy:1:pop")
+	if !ok {
+		t.Fatal("missing notes:copy:1:pop menu surface")
+	}
+	if diff := popHit.R.R - btnHit.R.R; diff < -1 || diff > 1 {
+		t.Fatalf("AlignRight popover right=%v != button right=%v", popHit.R.R, btnHit.R.R)
+	}
+}
+
 func TestRecordingRowSpeakerHoverDelayAndLinkAlign(t *testing.T) {
 	now := time.Now()
 	row := RecordingRow{

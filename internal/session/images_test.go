@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -184,6 +185,13 @@ func TestSessionImagesCRUDSequentialNamingAndEncryption(t *testing.T) {
 	}
 	if full, err := s.ReadImageFull(got[1]); err != nil || full.Bounds().Dx() != 200 {
 		t.Fatalf("ReadImageFull = %v err=%v", full, err)
+	}
+	jpgBytes, err := s.ReadImageFullJPEG(got[1])
+	if err != nil || len(jpgBytes) < 4 || jpgBytes[0] != 0xff || jpgBytes[1] != 0xd8 {
+		t.Fatalf("ReadImageFullJPEG len=%d err=%v", len(jpgBytes), err)
+	}
+	if dec, err := jpeg.Decode(bytes.NewReader(jpgBytes)); err != nil || dec.Bounds().Dx() != 200 {
+		t.Fatalf("jpeg.Decode(ReadImageFullJPEG) = %v err=%v", dec, err)
 	}
 
 	// ExportArchive -> ImportArchive round-trip preserves encrypted images cleanly.

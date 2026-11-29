@@ -77,7 +77,9 @@ type ImageGallery struct {
 	State     *GalleryState
 	Peek      bool   // true: two-layer peeking card under Notes card; false: docked FloatWindow footer
 	ConfirmID string // item ID currently showing compact dual-icon confirmation
+	CopiedID  string // item ID briefly showing checkmark after quick-copy
 	OnOpen    func(index int)
+	OnCopy    func(index int)
 	OnDelete  func(index int, immediate bool)
 }
 
@@ -315,8 +317,8 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 
-	// Render top-right quick-delete Button (500ms hover delay, or instant when Shift held).
-	if !st.Dragging && g.OnDelete != nil {
+	// Render top-right quick-copy and quick-delete Buttons (500ms hover delay, or instant when Shift held).
+	if !st.Dragging && (g.OnDelete != nil || g.OnCopy != nil) {
 		c.PushClip(cardRect)
 		for i, it := range g.Items {
 			vr := visRects[i]
@@ -325,48 +327,73 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 			}
 			tileID := g.ID + ":tile:" + it.ID
 			delID := g.ID + ":del:" + it.ID
+			copyID := g.ID + ":copy:" + it.ID
 			confirming := g.ConfirmID == it.ID
+			copied := g.CopiedID == it.ID
 
-			showDel := confirming || c.Hover == delID || (c.Hover == tileID && c.Shift)
-			if !showDel && c.Hover == tileID {
+			showActions := confirming || copied || c.Hover == delID || c.Hover == copyID || (c.Hover == tileID && c.Shift)
+			if !showActions && c.Hover == tileID {
 				var elapsed time.Duration
 				if !c.HoverSince.IsZero() {
 					elapsed = c.Now.Sub(c.HoverSince)
 				}
 				if elapsed >= galleryHoverDel {
-					showDel = true
+					showActions = true
 				} else {
 					c.RepaintAfter(galleryHoverDel - elapsed)
 				}
 			}
-			if !showDel {
+			if !showActions {
 				continue
 			}
 
 			idx := i
-			onDel := g.OnDelete
 			immediate := c.Shift
-			btn := Button{
-				ID:          delID,
-				MorphKey:    delID,
-				Glyph:       GlyphDelete,
-				Small:       true,
-				HoverDanger: !immediate,
-				Danger:      immediate || confirming,
-				OnClick: func() {
-					onDel(idx, immediate)
-				},
-			}
-			if confirming && !immediate {
-				btn.Glyph = GlyphDeleteFilled
-				btn.TrailGlyph = GlyphCheck
-				btn.HoverDanger = false
-				btn.Danger = true
-			}
-			bw := btn.Width(c)
-			bx := max(trackL, min(trackR-bw, vr.R-c.Px(4)-bw))
+			rightX := vr.R - c.Px(4)
 			by := vr.T + c.Px(4)
-			btn.Layout(c, bx, by, bw)
+			if g.OnDelete != nil {
+				onDel := g.OnDelete
+				btn := Button{
+					ID:          delID,
+					MorphKey:    delID,
+					Glyph:       GlyphDelete,
+					Small:       true,
+					HoverDanger: !immediate,
+					Danger:      immediate || confirming,
+					OnClick: func() {
+						onDel(idx, immediate)
+					},
+				}
+				if confirming && !immediate {
+					btn.Glyph = GlyphDeleteFilled
+					btn.TrailGlyph = GlyphCheck
+					btn.HoverDanger = false
+					btn.Danger = true
+				}
+				bw := btn.Width(c)
+				bx := max(trackL, min(trackR-bw, rightX-bw))
+				btn.Layout(c, bx, by, bw)
+				rightX = bx - c.Px(4)
+			}
+			if g.OnCopy != nil && !(confirming && !immediate) {
+				onCopy := g.OnCopy
+				copyGlyph := GlyphCopy
+				if copied {
+					copyGlyph = GlyphCheck
+				}
+				copyBtn := Button{
+					ID:       copyID,
+					MorphKey: copyID,
+					Glyph:    copyGlyph,
+					Small:    true,
+					OnClick: func() {
+						onCopy(idx)
+					},
+				}
+				cw := copyBtn.Width(c)
+				cx := max(trackL, min(trackR-cw, rightX-cw))
+				copyBtn.Layout(c, cx, by, cw)
+			}
 		}
 		c.PopClip()
 	}

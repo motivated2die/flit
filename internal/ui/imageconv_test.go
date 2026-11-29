@@ -70,3 +70,35 @@ func TestDecodeDIB24And32AndBMP(t *testing.T) {
 		t.Fatalf("bmp pixel = %+v", c)
 	}
 }
+
+func TestEncodeDIBRoundTripAndAlpha(t *testing.T) {
+	// Odd width (5x2) exercises 4-byte BGR row padding plus white-background alpha composite.
+	src := image.NewNRGBA(image.Rect(0, 0, 5, 2))
+	src.SetNRGBA(0, 0, color.NRGBA{R: 15, G: 85, B: 210, A: 255})
+	src.SetNRGBA(4, 1, color.NRGBA{R: 255, G: 0, B: 0, A: 0}) // fully transparent -> white
+	src.SetNRGBA(2, 1, color.NRGBA{R: 40, G: 160, B: 90, A: 255})
+
+	dib, err := EncodeDIB(src)
+	if err != nil {
+		t.Fatalf("EncodeDIB: %v", err)
+	}
+	got, err := DecodeDIB(dib)
+	if err != nil {
+		t.Fatalf("DecodeDIB(EncodeDIB): %v", err)
+	}
+	if got.Bounds().Dx() != 5 || got.Bounds().Dy() != 2 {
+		t.Fatalf("bounds = %v", got.Bounds())
+	}
+	p00 := color.NRGBAModel.Convert(got.At(0, 0)).(color.NRGBA)
+	if p00.R != 15 || p00.G != 85 || p00.B != 210 || p00.A != 255 {
+		t.Fatalf("top-left pixel = %+v, want {15 85 210 255}", p00)
+	}
+	p41 := color.NRGBAModel.Convert(got.At(4, 1)).(color.NRGBA)
+	if p41.R != 255 || p41.G != 255 || p41.B != 255 {
+		t.Fatalf("transparent pixel = %+v, want composited white {255 255 255}", p41)
+	}
+	p21 := color.NRGBAModel.Convert(got.At(2, 1)).(color.NRGBA)
+	if p21.R != 40 || p21.G != 160 || p21.B != 90 {
+		t.Fatalf("bottom-mid pixel = %+v, want {40 160 90}", p21)
+	}
+}

@@ -249,6 +249,47 @@ func DecodeDIB(dib []byte) (image.Image, error) {
 	return out, nil
 }
 
+// EncodeDIB encodes img as a standard 24-bpp bottom-up BI_RGB Windows CF_DIB
+// payload (40-byte BITMAPINFOHEADER followed by BGR rows padded to 4 bytes).
+func EncodeDIB(img image.Image) ([]byte, error) {
+	if img == nil {
+		return nil, errUnsupportedDIB
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+		return nil, errUnsupportedDIB
+	}
+	stride := ((w*24 + 31) / 32) * 4
+	pixSize := stride * h
+	out := make([]byte, 40+pixSize)
+	binary.LittleEndian.PutUint32(out[0:4], 40)
+	binary.LittleEndian.PutUint32(out[4:8], uint32(int32(w)))
+	binary.LittleEndian.PutUint32(out[8:12], uint32(int32(h)))
+	binary.LittleEndian.PutUint16(out[12:14], 1)
+	binary.LittleEndian.PutUint16(out[14:16], 24)
+	binary.LittleEndian.PutUint32(out[20:24], uint32(pixSize))
+
+	pix := out[40:]
+	for y := 0; y < h; y++ {
+		dstRow := pix[(h-1-y)*stride:]
+		sy := b.Min.Y + y
+		for x := 0; x < w; x++ {
+			pr, pg, pb, pa := img.At(b.Min.X+x, sy).RGBA()
+			// Image.At returns premultiplied 16-bit channels; composite over white.
+			invA := 0xFFFF - pa
+			r := (pr + invA) >> 8
+			g := (pg + invA) >> 8
+			bl := (pb + invA) >> 8
+			do := x * 3
+			dstRow[do] = uint8(min(255, bl))
+			dstRow[do+1] = uint8(min(255, g))
+			dstRow[do+2] = uint8(min(255, r))
+		}
+	}
+	return out, nil
+}
+
 func extractMask8(v, mask uint32) uint8 {
 	if mask == 0 {
 		return 0

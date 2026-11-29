@@ -129,9 +129,10 @@ type App struct {
 	downloads   map[string]*modelDownload
 	downloadErr map[string]error
 	// The transcript paragraph whose copy button was just used, and when.
-	copied       string
-	copiedAt     time.Time
-	copyMenuOpen bool
+	copied            string
+	copiedAt          time.Time
+	copyMenuOpen      bool
+	notesCopyMenuOpen bool
 	// autoFrom is when the countdown to record the detected meeting
 	// started (zero: none); autoToken tells a stale timer from the current.
 	cal       *calendarState // nil until started (and in tests)

@@ -125,6 +125,71 @@ func SetClipboardRich(owner uintptr, text, fragment string) error {
 	return nil
 }
 
+// SetClipboardImage writes img to the Windows clipboard in standard portable
+// formats ("PNG" and CF_DIB) without leaving temporary files on disk.
+func SetClipboardImage(owner uintptr, img image.Image) error {
+	if img == nil {
+		return errUnsupportedDIB
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		return err
+	}
+	dib, err := EncodeDIB(img)
+	if err != nil {
+		return err
+	}
+	pngName, _ := windows.UTF16PtrFromString("PNG")
+	cfPNG, _, _ := procRegisterClipboardFormatW.Call(uintptr(unsafe.Pointer(pngName)))
+	const (
+		cfDIB        = 8
+		gmemMoveable = 0x0002
+	)
+
+	opened := false
+	for i := 0; i < 10; i++ {
+		if r, _, _ := procOpenClipboard.Call(owner); r != 0 {
+			opened = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !opened {
+		return errors.New("the clipboard is busy")
+	}
+	defer procCloseClipboard.Call()
+	procEmptyClipboard.Call()
+
+	putFormat := func(cf uintptr, data []byte) bool {
+		if cf == 0 || len(data) == 0 {
+			return false
+		}
+		h, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(len(data)))
+		if h == 0 {
+			return false
+		}
+		p, _, _ := procGlobalLock.Call(h)
+		if p == 0 {
+			procGlobalFree.Call(h)
+			return false
+		}
+		copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&p))), len(data)), data)
+		procGlobalUnlock.Call(h)
+		if r, _, _ := procSetClipboardData.Call(cf, h); r == 0 {
+			procGlobalFree.Call(h)
+			return false
+		}
+		return true
+	}
+
+	okPNG := putFormat(cfPNG, pngBuf.Bytes())
+	okDIB := putFormat(cfDIB, dib)
+	if !okPNG && !okDIB {
+		return errors.New("SetClipboardData failed")
+	}
+	return nil
+}
+
 // ClipboardImage reads an image or dropped image file list from the clipboard.
 // Checks registered "PNG", CF_DIBV5, CF_DIB, and finally CF_HDROP.
 func ClipboardImage(owner uintptr) (image.Image, []string) {

@@ -329,18 +329,19 @@ type MenuOption struct {
 
 // MenuButton is a pill button that opens a dropdown menu popover anchored below it.
 type MenuButton struct {
-	ID       string
-	Label    string
-	Glyph    string
-	Primary  bool
-	Disabled bool
-	Small    bool
-	Large    bool
-	Chevron  bool
-	Open     bool
-	OnToggle func()
-	OnClose  func()
-	Items    []MenuOption
+	ID         string
+	Label      string
+	Glyph      string
+	Primary    bool
+	Disabled   bool
+	Small      bool
+	Large      bool
+	Chevron    bool
+	AlignRight bool // right-align popover with anchor.R (useful in right-aligned CaptionRows)
+	Open       bool
+	OnToggle   func()
+	OnClose    func()
+	Items      []MenuOption
 }
 
 func (m MenuButton) asButton() Button {
@@ -471,7 +472,11 @@ func (m MenuButton) layoutMenu(c *Ctx, anchor, clip RectF) {
 		}
 	}
 
-	menuR, listH := placePopover(c, anchor.L, anchor.T, anchor.B, popW, contentH, 0, pad, clip)
+	anchorX := anchor.L
+	if m.AlignRight {
+		anchorX = anchor.R - popW
+	}
+	menuR, listH := placePopover(c, anchorX, anchor.T, anchor.B, popW, contentH, 0, pad, clip)
 	rad := c.Px(10)
 	maxScroll := max(0, contentH-listH)
 	scrollID := m.ID + ":scroll"

@@ -128,11 +128,13 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	}
 	st := &GalleryState{}
 	var deleted []bool
+	var copied []int
 	g := ImageGallery{
 		ID:       "gal",
 		Items:    items,
 		State:    st,
 		Peek:     true,
+		OnCopy:   func(idx int) { copied = append(copied, idx) },
 		OnDelete: func(_ int, immediate bool) { deleted = append(deleted, immediate) },
 	}
 
@@ -157,7 +159,7 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 		t.Fatalf("mid-scroll fades = %q, want both L and R", bMid)
 	}
 
-	// Before 500ms hover: no delete button yet, schedules RepaintAfter.
+	// Before 500ms hover: no delete or copy button yet, schedules RepaintAfter.
 	st.ScrollX = 0
 	cEarly := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
 	cEarly.HoverSince = cEarly.Now.Add(-200 * time.Millisecond)
@@ -165,11 +167,14 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	if _, ok := cEarly.HitByID("gal:del:a"); ok {
 		t.Fatal("delete button shown before 500ms hover threshold")
 	}
+	if _, ok := cEarly.HitByID("gal:copy:a"); ok {
+		t.Fatal("copy button shown before 500ms hover threshold")
+	}
 	if cEarly.nextRepaint <= 0 || cEarly.nextRepaint > 400*time.Millisecond {
 		t.Fatalf("expected ~300ms RepaintAfter, got %v", cEarly.nextRepaint)
 	}
 
-	// At >= 500ms hover: delete button appears; clicking invokes immediate=false.
+	// At >= 500ms hover: quick-copy (left of quick-delete) and quick-delete both appear.
 	cReady := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
 	cReady.HoverSince = cReady.Now.Add(-550 * time.Millisecond)
 	g.Layout(cReady, 0, 0, 300)
@@ -177,12 +182,32 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	if !ok {
 		t.Fatal("delete button missing after 500ms hover")
 	}
+	ch, ok := cReady.HitByID("gal:copy:a")
+	if !ok {
+		t.Fatal("copy button missing after 500ms hover")
+	}
+	if ch.R.R >= dh.R.L {
+		t.Fatalf("copy button (%v) should sit left of delete button (%v)", ch.R, dh.R)
+	}
+	ch.OnClick()
+	if len(copied) != 1 || copied[0] != 0 {
+		t.Fatalf("copied indices = %v, want [0]", copied)
+	}
 	dh.OnClick()
 	if len(deleted) != 1 || deleted[0] {
 		t.Fatalf("normal delete immediate flags = %v, want [false]", deleted)
 	}
 
-	// Holding Shift shows delete button immediately (0ms) and passes immediate=true.
+	// CopiedID keeps quick-copy visible as checkmark even without tile hover.
+	g.CopiedID = "a"
+	cCopied := ctx("", nil)
+	g.Layout(cCopied, 0, 0, 300)
+	if _, ok := cCopied.HitByID("gal:copy:a"); !ok {
+		t.Fatal("copy button missing while CopiedID matches")
+	}
+	g.CopiedID = ""
+
+	// Holding Shift shows delete + copy buttons immediately (0ms) and passes immediate=true.
 	cShift := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
 	cShift.HoverSince = cShift.Now
 	cShift.Shift = true
@@ -191,12 +216,15 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	if !ok {
 		t.Fatal("Shift+hover should show delete button immediately at 0ms")
 	}
+	if _, ok := cShift.HitByID("gal:copy:a"); !ok {
+		t.Fatal("Shift+hover should show copy button immediately at 0ms")
+	}
 	dhShift.OnClick()
 	if len(deleted) != 2 || !deleted[1] {
 		t.Fatalf("Shift delete immediate flags = %v, want [false true]", deleted)
 	}
 
-	// ConfirmID renders compact dual-icon pill ([filled trash + check]) without wide text.
+	// ConfirmID renders compact dual-icon pill ([filled trash + check]) without wide text and hides quick-copy.
 	g.ConfirmID = "a"
 	anims := &ButtonAnims{}
 	cConf := NewCtx(1, fakeMetrics{}, cReady.Now, "", "", nil)
@@ -205,6 +233,9 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	dhConf, ok := cConf.HitByID("gal:del:a")
 	if !ok {
 		t.Fatal("confirm button missing")
+	}
+	if _, ok := cConf.HitByID("gal:copy:a"); ok {
+		t.Fatal("copy button should hide while confirming delete")
 	}
 	if dhConf.R.W() <= 24 || dhConf.R.W() > 48 {
 		t.Fatalf("dual-icon confirm button width = %v, want compact (24, 48]", dhConf.R.W())

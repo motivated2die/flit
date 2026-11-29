@@ -757,7 +757,14 @@ func (a *App) sessionActions(s *session.Session) ui.Node {
 	var btns []ui.Node
 	ready := s.Meta.State == session.Ready
 	hasSummary := a.hasSummary(s)
-	hasNotes := a.hasNotes(s)
+	hasNotesText := a.hasNotes(s)
+	hasImages := false
+	if a.vaultReady() {
+		if gc := a.galleryFor(s); gc != nil && len(gc.images) > 0 {
+			hasImages = true
+		}
+	}
+	hasNotes := hasNotesText || hasImages
 	if hasSummary || hasNotes || ready {
 		id := s.Meta.ID
 		label := "Copy"
@@ -771,16 +778,16 @@ func (a *App) sessionActions(s *session.Session) ui.Node {
 			Primary:  hasSummary,
 			Chevron:  true,
 			Open:     a.copyMenuOpen,
-			OnToggle: func() { a.copyMenuOpen = !a.copyMenuOpen; a.invalidate() },
+			OnToggle: func() { a.notesCopyMenuOpen = false; a.copyMenuOpen = !a.copyMenuOpen; a.invalidate() },
 			OnClose:  func() { a.copyMenuOpen = false; a.invalidate() },
-			Items:    a.copyMenuOptions(s, hasSummary, hasNotes, ready),
+			Items:    a.copyMenuOptions(s, hasSummary, hasNotesText, hasImages, ready),
 		})
 	}
 	btns = append(btns, ui.Button{ID: "session:folder", Label: "Open folder", Glyph: ui.GlyphFolder, OnClick: func() { openFolder(s.Dir) }})
 	return ui.HStack{Gap: 8, Items: btns}
 }
 
-func (a *App) copyMenuOptions(s *session.Session, hasSummary, hasNotes, ready bool) []ui.MenuOption {
+func (a *App) copyMenuOptions(s *session.Session, hasSummary, hasNotesText, hasImages, ready bool) []ui.MenuOption {
 	id := s.Meta.ID
 	key := "session:copy:" + id
 	closeAndCopy := func(fn func()) func() {
@@ -799,17 +806,25 @@ func (a *App) copyMenuOptions(s *session.Session, hasSummary, hasNotes, ready bo
 				OnClick: closeAndCopy(func() { a.copySummary(id, false, key) })},
 		)
 	}
-	if hasNotes {
+	if hasNotesText || hasImages {
 		if len(items) > 0 {
 			items = append(items, ui.MenuOption{Divider: true})
 		}
-		items = append(items,
-			ui.MenuOption{Label: "Notes", Heading: true},
-			ui.MenuOption{ID: "notes:md", Glyph: ui.GlyphArticle, Label: "Markdown",
-				OnClick: closeAndCopy(func() { a.copyNotesAs(id, true, key) })},
-			ui.MenuOption{ID: "notes:text", Glyph: ui.GlyphCopy, Label: "Plain text",
-				OnClick: closeAndCopy(func() { a.copyNotesAs(id, false, key) })},
-		)
+		items = append(items, ui.MenuOption{Label: "Notes", Heading: true})
+		if hasNotesText {
+			items = append(items,
+				ui.MenuOption{ID: "notes:md", Glyph: ui.GlyphArticle, Label: "Markdown",
+					OnClick: closeAndCopy(func() { a.copyNotesAs(id, true, key) })},
+				ui.MenuOption{ID: "notes:text", Glyph: ui.GlyphCopy, Label: "Plain text",
+					OnClick: closeAndCopy(func() { a.copyNotesAs(id, false, key) })},
+			)
+		}
+		if hasImages {
+			items = append(items,
+				ui.MenuOption{ID: "notes:rich-images", Glyph: ui.GlyphNotes, Label: "Rich text with images",
+					OnClick: closeAndCopy(func() { a.copyNotesWithImages(s, false, key) })},
+			)
+		}
 	}
 	if ready {
 		if len(items) > 0 {

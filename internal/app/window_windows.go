@@ -130,6 +130,7 @@ func (a *App) go_(page string) {
 	a.confirm = ""
 	a.uninstallAsk = false
 	a.copyMenuOpen = false
+	a.notesCopyMenuOpen = false
 	a.saveAllNotes()
 	if page != a.page {
 		a.tsQuery, a.tsIndex, a.tsJump = "", 0, false // a search belongs to its page
@@ -161,7 +162,7 @@ func (a *App) navigateBack() {
 	if !a.vaultReady() || a.page == pageWelcome || a.page == pageUnlock {
 		return
 	}
-	if a.uninstallAsk || a.copyMenuOpen {
+	if a.uninstallAsk || a.copyMenuOpen || a.notesCopyMenuOpen {
 		a.closePopover()
 		return
 	}

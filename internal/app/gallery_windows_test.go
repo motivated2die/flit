@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/motivated2die/flit/internal/notes"
 	"github.com/motivated2die/flit/internal/session"
 	"github.com/motivated2die/flit/internal/ui"
 )
@@ -198,5 +200,72 @@ func TestDecodeSupportedImageFilePNG(t *testing.T) {
 	im, err := decodeSupportedImageFile(p)
 	if err != nil || im.Bounds().Dx() != 32 || im.Bounds().Dy() != 24 {
 		t.Fatalf("decodeSupportedImageFile = %v err=%v", im, err)
+	}
+}
+
+func TestNotesCopyPopoverAndPortableImageFormats(t *testing.T) {
+	a := testApp(t)
+	s := a.sessions[0]
+	_ = s.SaveNotes(notes.Parse("## Follow-ups\n- Send deck\n"))
+	m1, err := s.AddImage(makeAppTestImage(160, 120, color.NRGBA{R: 200, G: 80, B: 40, A: 255}), 95*time.Second, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jpg, err := s.ReadImageFullJPEG(m1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.StdEncoding.EncodeToString(jpg)
+
+	// Verify buildNotesWithImages for both rich HTML and inline Markdown modes.
+	doc := notes.Parse("## Follow-ups\n- Send deck\n")
+	plainRich, htmlRich := buildNotesWithImages(doc, []portableNoteImage{{Meta: m1, JPEG: jpg}}, false)
+	if !strings.Contains(plainRich, "Send deck") || strings.Contains(plainRich, "data:image/jpeg") {
+		t.Fatalf("rich plain text unexpected: %q", plainRich)
+	}
+	if !strings.Contains(htmlRich, "<h2>Follow-ups</h2>") ||
+		!strings.Contains(htmlRich, "data:image/jpeg;base64,"+b64) ||
+		!strings.Contains(htmlRich, "1:35") {
+		t.Fatalf("htmlRich missing expected markup/data URI/timestamp: %q", htmlRich[:min(240, len(htmlRich))])
+	}
+	mdInline, htmlInline := buildNotesWithImages(doc, []portableNoteImage{{Meta: m1, JPEG: jpg}}, true)
+	if !strings.Contains(mdInline, "## Follow-ups") || !strings.Contains(mdInline, "![Note image 1 (1:35)](data:image/jpeg;base64,"+b64+")") {
+		t.Fatalf("mdInline missing markdown/image: %q", mdInline[:min(240, len(mdInline))])
+	}
+	if htmlInline != htmlRich {
+		t.Fatal("expected HTML fragment to match across rich and markdown modes")
+	}
+
+	// Verify Notes caption dropdown opens with all copy options and closes cleanly via closePopover.
+	m, err := ui.D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	_ = a.notesFor(s)
+	_ = a.galleryFor(s)
+
+	secClosed := a.notesSection(s, true)
+	cClosed := ui.NewCtx(1, m, time.Now(), "", "", nil)
+	ui.Root(cClosed, ui.VStack{Items: secClosed}, 720, 600)
+	btnID := "notes:copy:" + s.Meta.ID
+	copyBtn, ok := cClosed.HitByID(btnID)
+	if !ok {
+		t.Fatalf("missing notes copy dropdown button %q", btnID)
+	}
+	copyBtn.OnClick()
+	if !a.notesCopyMenuOpen {
+		t.Fatal("clicking notes copy button should open notesCopyMenuOpen")
+	}
+
+	cOpen := ui.NewCtx(1, m, time.Now(), "", "", nil)
+	ui.Root(cOpen, ui.VStack{Items: a.notesSection(s, true)}, 720, 600)
+	for _, opt := range []string{"md", "text", "rich-images", "md-images", "image"} {
+		if _, ok := cOpen.HitByID(btnID + ":" + opt); !ok {
+			t.Fatalf("missing notes copy menu option %q", btnID+":"+opt)
+		}
+	}
+	a.closePopover()
+	if a.notesCopyMenuOpen {
+		t.Fatal("closePopover should close notesCopyMenuOpen")
 	}
 }

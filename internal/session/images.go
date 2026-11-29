@@ -304,6 +304,23 @@ func (s *Session) ReadImageFull(img NoteImage) (image.Image, error) {
 	return DecodeNoteImageFull(b)
 }
 
+// ReadImageFullJPEG reads and decrypts the portable JPEG bytes of img's
+// full-resolution image without re-encoding.
+func (s *Session) ReadImageFullJPEG(img NoteImage) ([]byte, error) {
+	if img.File == "" {
+		return nil, ErrInvalidImage
+	}
+	b, err := vault.ReadFile(s.Path(img.File))
+	if err != nil {
+		return nil, err
+	}
+	_, fullData, err := parseFLIM(b)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Clone(fullData), nil
+}
+
 func (s *Session) saveImages(imgs []NoteImage) error {
 	if len(imgs) == 0 {
 		if err := os.Remove(s.Path(ImagesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -34,6 +34,7 @@ func (a *App) initLightbox() {
 	}
 	lb.Build = a.lightboxView
 	lb.OnStep = a.stepLightbox
+	lb.OnCopy = a.copyLightboxCurrent
 	lb.OnDelete = a.deleteLightboxCurrent
 	lb.OnClose = a.closeLightbox
 	a.lightbox = lb
@@ -124,9 +125,12 @@ func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
 	}
 	items := make([]ui.GalleryItem, len(gc.images))
 	id := s.Meta.ID
-	var confirmID string
+	var confirmID, copiedID string
 	if strings.HasPrefix(a.confirm, "galdel:"+id+":") && time.Since(a.confirmAt) < 5*time.Second {
 		confirmID = strings.TrimPrefix(a.confirm, "galdel:"+id+":")
+	}
+	if strings.HasPrefix(a.copied, "galcopy:"+id+":") && time.Since(a.copiedAt) < copiedFor {
+		copiedID = strings.TrimPrefix(a.copied, "galcopy:"+id+":")
 	}
 	for i, img := range gc.images {
 		tw, th := img.ThumbW, img.ThumbH
@@ -161,8 +165,16 @@ func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
 		State:     gc.state,
 		Peek:      peek,
 		ConfirmID: confirmID,
+		CopiedID:  copiedID,
 		OnOpen: func(idx int) {
 			a.openLightbox(id, idx, owner)
+		},
+		OnCopy: func(idx int) {
+			if idx < 0 || idx >= len(gc.images) {
+				return
+			}
+			imgID := gc.images[idx].ID
+			a.copyGalleryImage(id, imgID, "galcopy:"+id+":"+imgID)
 		},
 		OnDelete: func(idx int, immediate bool) {
 			if idx < 0 || idx >= len(gc.images) {
@@ -422,6 +434,71 @@ func (a *App) stepLightbox(delta int) {
 	if a.lightbox != nil {
 		a.lightbox.Refresh()
 	}
+}
+
+func (a *App) copyLightboxCurrent() {
+	sessID := a.lbSessID
+	gc := a.galleries[sessID]
+	if gc == nil || len(gc.images) == 0 {
+		return
+	}
+	idx := max(0, min(len(gc.images)-1, a.lbIndex))
+	a.copyGalleryImage(sessID, gc.images[idx].ID, "")
+}
+
+// copyGalleryImage decrypts imgID in memory and writes it to the Windows
+// clipboard as portable PNG + CF_DIB bitmap formats (never leaving plaintext
+// image files on disk).
+func (a *App) copyGalleryImage(sessID, imgID, copiedKey string) {
+	if !a.vaultReady() || a.tray == nil {
+		return
+	}
+	gc := a.galleries[sessID]
+	if gc == nil {
+		if s := a.sessionByID(sessID); s != nil {
+			gc = a.galleryFor(s)
+		}
+	}
+	if gc == nil {
+		return
+	}
+	var meta session.NoteImage
+	found := false
+	for _, img := range gc.images {
+		if img.ID == imgID {
+			meta = img
+			found = true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	s := &session.Session{Dir: gc.dir}
+	hwnd := a.tray.Hwnd()
+	go func() {
+		im, err := s.ReadImageFull(meta)
+		if err != nil {
+			logx.Printf("copying notes image %s/%s: %v", sessID, imgID, err)
+			return
+		}
+		if err := ui.SetClipboardImage(hwnd, im); err != nil {
+			logx.Printf("setting clipboard image %s/%s: %v", sessID, imgID, err)
+			return
+		}
+		if copiedKey == "" || a.tray == nil {
+			return
+		}
+		a.tray.Post(func() {
+			a.copied, a.copiedAt = copiedKey, time.Now()
+			a.invalidate()
+			time.AfterFunc(copiedFor, func() {
+				if a.tray != nil {
+					a.tray.Post(a.invalidate)
+				}
+			})
+		})
+	}()
 }
 
 func (a *App) deleteLightboxCurrent() {
