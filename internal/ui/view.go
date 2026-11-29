@@ -101,11 +101,19 @@ type Hit struct {
 	// ibeam marks a single-line TextField hit area that shows an I-beam cursor
 	// without entering multi-paragraph text selection on mouse-down.
 	ibeam bool
+	// noHand suppresses the hover pointing-hand cursor on a clickable/draggable
+	// hit (e.g. panning background between gallery tiles).
+	noHand bool
+	// grabOnDrag switches to a closed grabbing cursor while dragging.
+	grabOnDrag bool
 }
 
 // clickable reports whether the hit does something on a click (a hover
 // area doesn't).
 func (h Hit) clickable() bool { return h.OnClick != nil || h.OnClickAt != nil || h.OnDrag != nil }
+
+// showsHand reports whether hovering the hit displays the pointing-hand cursor.
+func (h Hit) showsHand() bool { return h.clickable() && !h.noHand }
 
 // ScrollArea is a region the wheel scrolls.
 type ScrollArea struct {
@@ -118,6 +126,9 @@ type ScrollArea struct {
 	// Step overrides the default scrollStep (in logical px per wheel notch)
 	// when > 0.
 	Step float32
+	// Horizontal routes Shift+wheel and horizontal wheel events here while
+	// letting normal vertical wheel events pass through to enclosing views.
+	Horizontal bool
 }
 
 // Anchor is a subheading's label and window-coordinate Y recorded during a
@@ -393,6 +404,18 @@ func (c *Ctx) Drag(id string, r RectF, fn func(x, y float32, done bool)) {
 	c.hits = append(c.hits, Hit{ID: id, R: r, OnDrag: fn})
 }
 
+// PanDrag makes r a pannable target that shows a grabbing cursor while dragged
+// and shows the pointing-hand cursor on hover only when hoverHand is true.
+func (c *Ctx) PanDrag(id string, r RectF, hoverHand bool, fn func(x, y float32, done bool)) {
+	if len(c.clips) > 0 {
+		r = r.Intersect(c.clips[len(c.clips)-1])
+		if r.W() <= 0 || r.H() <= 0 {
+			return
+		}
+	}
+	c.hits = append(c.hits, Hit{ID: id, R: r, OnDrag: fn, noHand: !hoverHand, grabOnDrag: true})
+}
+
 // HoverArea makes r report hover as id without being clickable (no hand
 // cursor): a row that shows its actions while the pointer is on it.
 // Register it before the row's buttons, so they stay on top.
@@ -485,10 +508,20 @@ func (c *Ctx) ScrollArea(id string) (ScrollArea, bool) {
 	return ScrollArea{}, false
 }
 
-// ScrollAt returns the innermost scroll area at (x, y).
+// ScrollAt returns the innermost vertical scroll area at (x, y).
 func (c *Ctx) ScrollAt(x, y float32) (ScrollArea, bool) {
 	for i := len(c.scrolls) - 1; i >= 0; i-- {
-		if c.scrolls[i].R.Contains(x, y) {
+		if !c.scrolls[i].Horizontal && c.scrolls[i].R.Contains(x, y) {
+			return c.scrolls[i], true
+		}
+	}
+	return ScrollArea{}, false
+}
+
+// HScrollAt returns the innermost horizontal scroll area at (x, y).
+func (c *Ctx) HScrollAt(x, y float32) (ScrollArea, bool) {
+	for i := len(c.scrolls) - 1; i >= 0; i-- {
+		if c.scrolls[i].Horizontal && c.scrolls[i].R.Contains(x, y) {
 			return c.scrolls[i], true
 		}
 	}

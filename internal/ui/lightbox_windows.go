@@ -363,11 +363,10 @@ func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, c
 		hh := imgRect.H() * zoom / 2
 		imgRect = RectF{cx - hw, cy - hh, cx + hw, cy + hh}
 	}
-	imgRad := c.Px(8)
 	edge := max(1, c.Px(1))
 	c.Draw(func(cv Canvas) {
-		cv.RoundRect(imgRect.Inset(-edge), imgRad+edge, RGBA(ColInkOnDark, 0.16))
-		cv.RoundRect(imgRect, imgRad, ColorF{0.08, 0.08, 0.1, 1})
+		cv.RoundRect(imgRect.Inset(-edge), 0, RGBA(ColInkOnDark, 0.16))
+		cv.RoundRect(imgRect, 0, ColorF{0.08, 0.08, 0.1, 1})
 		if img.Pixels != nil && img.W > 0 && img.H > 0 {
 			if pix := img.Pixels(); len(pix) >= 4*img.W*img.H {
 				cv.PushClip(imgRect)

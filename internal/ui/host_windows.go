@@ -38,13 +38,15 @@ type host struct {
 	scrollVel  map[string]float32
 	scrollTick time.Time
 	// drag is the target being dragged (its OnDrag follows the pointer).
-	drag          string
-	dragX, dragY  float32
-	last          *Ctx
-	ticking       bool
-	vsync         vsyncPacer
-	vsyncMask     uint8
-	selScrollTick time.Time
+	drag                   string
+	dragX, dragY           float32
+	dragStartX, dragStartY float32
+	dragGrab, grabbing     bool
+	last                   *Ctx
+	ticking                bool
+	vsync                  vsyncPacer
+	vsyncMask              uint8
+	selScrollTick          time.Time
 	// The text selection (nil: none), and whether the button is down
 	// making it; ibeam: the hovered hit is selectable text.
 	sel       *Selection
@@ -92,6 +94,7 @@ const (
 	wmKeyUp         = 0x0101
 	wmGetMinMaxInfo = 0x0024
 	wmMouseWheel    = 0x020A
+	wmMouseHWheel   = 0x020E
 	wmSetIcon       = 0x0080
 	wmCaptureChange = 0x0215
 	wmChar          = 0x0102
@@ -113,9 +116,11 @@ const (
 	vkControl         = 0x11
 	vkShift           = 0x10
 	vkMenu            = 0x12 // Alt
+	mkShift           = 0x0004
 	smCxDoubleClk     = 36
 	smCyDoubleClk     = 37
 	idcIBeam          = 32513
+	idcSizeAll        = 32646
 )
 
 var (
@@ -539,6 +544,13 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmMouseMove:
 		if h.drag != "" {
 			h.dragX, h.dragY = float32(int16(lp&0xFFFF)), float32(int16(lp>>16&0xFFFF))
+			if h.dragGrab && !h.grabbing {
+				thresh := 4 * h.scale
+				if abs32(h.dragX-h.dragStartX) > thresh || abs32(h.dragY-h.dragStartY) > thresh {
+					h.grabbing = true
+					h.applyCursor()
+				}
+			}
 			h.dragTo(false)
 			return 0, true
 		}
@@ -555,7 +567,7 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		id, hand, ibeam := "", false, false
 		if hit, ok := h.hitAt(lp); ok {
-			id, hand, ibeam = hit.ID, hit.clickable(), hit.text || hit.editor || hit.ibeam
+			id, hand, ibeam = hit.ID, hit.showsHand(), hit.text || hit.editor || hit.ibeam
 		}
 		h.hand, h.ibeam = hand, ibeam
 		if id != h.hover {
@@ -616,6 +628,12 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 			if hit.OnDrag != nil {
 				h.drag = hit.ID
 				h.dragX, h.dragY = float32(int16(lp&0xFFFF)), float32(int16(lp>>16&0xFFFF))
+				h.dragStartX, h.dragStartY = h.dragX, h.dragY
+				h.dragGrab = hit.grabOnDrag
+				if hit.grabOnDrag && hit.noHand {
+					h.grabbing = true
+					h.applyCursor()
+				}
 				h.dragTo(false)
 			}
 			h.Invalidate()
@@ -676,37 +694,25 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		pt := point{int32(int16(lp & 0xFFFF)), int32(int16(lp >> 16 & 0xFFFF))}
 		procScreenToClient.Call(h.hwnd, uintptr(unsafe.Pointer(&pt)))
 		if h.last != nil && delta != 0 {
-			if a, ok := h.last.ScrollAt(float32(pt.X), float32(pt.Y)); ok {
-				if a.Max <= 0 {
+			shift := keyDown(vkShift) || (wp&mkShift) != 0
+			if shift {
+				if a, ok := h.last.HScrollAt(float32(pt.X), float32(pt.Y)); ok {
+					h.scrollByWheel(a, delta)
 					return 0, true
 				}
-				step := float32(scrollStep)
-				if a.Step > 0 {
-					step = a.Step
-				}
-				if abs32(delta) < 120 {
-					// Precision touchpad or hi-res free-spin wheel: OS already
-					// delivers high-frequency smooth deltas, so apply directly
-					// without adding easing lag.
-					to := max(0, min(a.Max, h.scroll[a.ID]-delta/120*step*h.scale))
-					delete(h.scrollTo, a.ID)
-					delete(h.scrollVel, a.ID)
-					if len(h.scrollTo) == 0 {
-						h.setVsync(vsyncScroll, false)
-					}
-					if to != h.scroll[a.ID] {
-						h.scroll[a.ID] = to
-						h.Invalidate()
-					}
-				} else {
-					// Detented mouse wheel: from where the scroll is headed,
-					// so quick wheel turns add up smoothly.
-					from, moving := h.scrollTo[a.ID]
-					if !moving {
-						from = h.scroll[a.ID]
-					}
-					h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*step*h.scale)))
-				}
+			}
+			if a, ok := h.last.ScrollAt(float32(pt.X), float32(pt.Y)); ok {
+				h.scrollByWheel(a, delta)
+			}
+		}
+		return 0, true
+	case wmMouseHWheel:
+		delta := float32(int16(wp >> 16 & 0xFFFF))
+		pt := point{int32(int16(lp & 0xFFFF)), int32(int16(lp >> 16 & 0xFFFF))}
+		procScreenToClient.Call(h.hwnd, uintptr(unsafe.Pointer(&pt)))
+		if h.last != nil && delta != 0 {
+			if a, ok := h.last.HScrollAt(float32(pt.X), float32(pt.Y)); ok {
+				h.scrollByWheel(a, -delta)
 			}
 		}
 		return 0, true
@@ -804,15 +810,21 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		h.CommitEdit()
 		return 0, false
 	case wmSetCursor:
-		if lp&0xFFFF == 1 && (h.selecting || (h.hover != "" && h.ibeam)) { // HTCLIENT over text
-			c, _, _ := procLoadCursorW.Call(0, idcIBeam)
-			procSetCursor.Call(c)
-			return 1, true
-		}
-		if lp&0xFFFF == 1 && h.hover != "" && h.hand { // HTCLIENT over something clickable
-			c, _, _ := procLoadCursorW.Call(0, idcHand)
-			procSetCursor.Call(c)
-			return 1, true
+		if lp&0xFFFF == 1 { // HTCLIENT
+			if h.grabbing {
+				procSetCursor.Call(grabCursor())
+				return 1, true
+			}
+			if h.selecting || (h.hover != "" && h.ibeam) { // over text
+				c, _, _ := procLoadCursorW.Call(0, idcIBeam)
+				procSetCursor.Call(c)
+				return 1, true
+			}
+			if h.hover != "" && h.hand { // over something clickable
+				c, _, _ := procLoadCursorW.Call(0, idcHand)
+				procSetCursor.Call(c)
+				return 1, true
+			}
 		}
 	}
 	return 0, false
@@ -1238,11 +1250,72 @@ func (h *host) dragTo(done bool) {
 	}
 }
 
+func (h *host) applyCursor() {
+	switch {
+	case h.grabbing:
+		procSetCursor.Call(grabCursor())
+	case h.selecting || (h.hover != "" && h.ibeam):
+		c, _, _ := procLoadCursorW.Call(0, idcIBeam)
+		procSetCursor.Call(c)
+	case h.hover != "" && h.hand:
+		c, _, _ := procLoadCursorW.Call(0, idcHand)
+		procSetCursor.Call(c)
+	default:
+		c, _, _ := procLoadCursorW.Call(0, idcArrow)
+		procSetCursor.Call(c)
+	}
+}
+
+func (h *host) scrollByWheel(a ScrollArea, delta float32) {
+	if a.Max <= 0 {
+		return
+	}
+	step := float32(scrollStep)
+	if a.Step > 0 {
+		step = a.Step
+	}
+	if abs32(delta) < 120 {
+		// Precision touchpad or hi-res free-spin wheel: OS already
+		// delivers high-frequency smooth deltas, so apply directly
+		// without adding easing lag.
+		to := max(0, min(a.Max, h.scroll[a.ID]-delta/120*step*h.scale))
+		delete(h.scrollTo, a.ID)
+		delete(h.scrollVel, a.ID)
+		if len(h.scrollTo) == 0 {
+			h.setVsync(vsyncScroll, false)
+		}
+		if to != h.scroll[a.ID] {
+			h.scroll[a.ID] = to
+			h.Invalidate()
+		}
+		return
+	}
+	// Detented mouse wheel: from where the scroll is headed,
+	// so quick wheel turns add up smoothly.
+	from, moving := h.scrollTo[a.ID]
+	if !moving {
+		from = h.scroll[a.ID]
+	}
+	h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*step*h.scale)))
+}
+
 // endDrag finishes a drag where the pointer was last.
 func (h *host) endDrag() {
+	wasGrab := h.grabbing
 	h.dragTo(true)
 	h.drag, h.pressed = "", ""
+	h.dragGrab, h.grabbing = false, false
 	procReleaseCapture.Call()
+	if wasGrab && h.last != nil {
+		if hit, ok := h.last.HitAt(h.dragX, h.dragY); ok {
+			h.hover = hit.ID
+			h.hand = hit.showsHand()
+			h.ibeam = hit.text || hit.editor || hit.ibeam
+		} else {
+			h.hover, h.hand, h.ibeam = "", false, false
+		}
+		h.applyCursor()
+	}
 	h.Invalidate()
 }
 

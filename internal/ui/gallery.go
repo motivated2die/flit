@@ -138,11 +138,21 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	availW := max(0, trackR-trackL)
 	maxScroll := max(0, contentW-availW)
 
+	scrollID := g.ID + ":scroll"
+	if !st.Dragging && !st.Animating && c.Scroll != nil {
+		if v, ok := c.Scroll[scrollID]; ok {
+			st.ScrollX = v
+		}
+	}
 	if st.ScrollToEnd {
 		st.ScrollToEnd = false
 		st.TargetX = maxScroll
 		if maxScroll > st.ScrollX+0.5 {
-			st.Animating = true
+			if c.ScrollTo != nil {
+				c.ScrollTo(scrollID, maxScroll)
+			} else {
+				st.Animating = true
+			}
 		} else {
 			st.ScrollX = maxScroll
 			st.Animating = false
@@ -162,6 +172,9 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 	st.ScrollX = max(0, min(maxScroll, st.ScrollX))
+	if c.Scroll != nil && c.Scroll[scrollID] != st.ScrollX {
+		c.Scroll[scrollID] = st.ScrollX
+	}
 
 	// Draw peeking card background (extending upward behind the Notes card) or docked strip.
 	cardRad := c.Px(10)
@@ -208,12 +221,14 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				continue
 			}
 
-			cv.RoundRect(tr, 0, col(ColControl))
+			cv.RoundRect(tr, 0, col(ColEdge))
+			inner := tr.Inset(edge)
+			cv.RoundRect(inner, 0, col(ColControl))
 
 			if it.Pixels != nil && it.ThumbW > 0 && it.ThumbH > 0 {
 				if pix := it.Pixels(); len(pix) >= 4*it.ThumbW*it.ThumbH {
-					dst := coverFitRect(tr, it.ThumbW, it.ThumbH)
-					cv.PushClip(tr)
+					dst := coverFitRect(inner, it.ThumbW, it.ThumbH)
+					cv.PushClip(inner)
 					cv.ScaledBitmap(it.Key, dst, it.ThumbW, it.ThumbH, 1, func() []byte { return pix })
 					cv.PopClip()
 				}
@@ -224,8 +239,8 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				tsW := c.M.TextWidth(it.Timestamp, tsFont) + c.Px(8)
 				tsH := c.Px(14)
 				padB := c.Px(3)
-				if tsW+2*padB <= tr.W() {
-					pill := RectF{tr.L + padB, tr.B - padB - tsH, tr.L + padB + tsW, tr.B - padB}
+				if tsW+2*padB <= inner.W() {
+					pill := RectF{inner.L + padB, inner.B - padB - tsH, inner.L + padB + tsW, inner.B - padB}
 					cv.RoundRect(pill, c.Px(3.5), RGBA(ColInkOnLight, 0.76))
 					cv.Text(it.Timestamp, pill, tsFont, col(ColInkOnDark))
 				}
@@ -300,11 +315,13 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	dragHandler := makeDragHandler()
 
-	// Register outer strip drag area, then per-tile drag areas so each visible
-	// thumbnail tracks its own hover timer cleanly for quick deletion.
+	// Register horizontal Shift+wheel ScrollArea plus drag-to-pan targets:
+	// strip background keeps the normal arrow until grabbed; tiles show hand on hover
+	// and switch to grab once dragged past threshold.
 	stripRect := cardRect.Intersect(clipRect)
 	if stripRect.W() > 0 && stripRect.H() > 0 {
-		c.Drag(g.ID+":strip", stripRect, dragHandler)
+		c.AddScroll(ScrollArea{ID: scrollID, R: stripRect, Max: maxScroll, Step: 96, Horizontal: true})
+		c.PanDrag(g.ID+":strip", stripRect, false, dragHandler)
 	}
 	for i, it := range g.Items {
 		vr := visRects[i]
@@ -313,11 +330,12 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 		vr = vr.Intersect(clipRect)
 		if vr.W() > 0 && vr.H() > 0 {
-			c.Drag(g.ID+":tile:"+it.ID, vr, dragHandler)
+			c.PanDrag(g.ID+":tile:"+it.ID, vr, true, dragHandler)
 		}
 	}
 
-	// Render top-right quick-copy and quick-delete Buttons (500ms hover delay, or instant when Shift held).
+	// Render top-right quick-delete and bottom-right quick-copy Buttons
+	// (500ms hover delay, or instant when Shift held).
 	if !st.Dragging && (g.OnDelete != nil || g.OnCopy != nil) {
 		c.PushClip(cardRect)
 		for i, it := range g.Items {
@@ -350,7 +368,6 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 			idx := i
 			immediate := c.Shift
 			rightX := vr.R - c.Px(4)
-			by := vr.T + c.Px(4)
 			if g.OnDelete != nil {
 				onDel := g.OnDelete
 				btn := Button{
@@ -372,10 +389,10 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				}
 				bw := btn.Width(c)
 				bx := max(trackL, min(trackR-bw, rightX-bw))
+				by := vr.T + c.Px(4)
 				btn.Layout(c, bx, by, bw)
-				rightX = bx - c.Px(4)
 			}
-			if g.OnCopy != nil && !(confirming && !immediate) {
+			if g.OnCopy != nil {
 				onCopy := g.OnCopy
 				copyGlyph := GlyphCopy
 				if copied {
@@ -391,8 +408,10 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 					},
 				}
 				cw := copyBtn.Width(c)
+				ch := copyBtn.height(c)
 				cx := max(trackL, min(trackR-cw, rightX-cw))
-				copyBtn.Layout(c, cx, by, cw)
+				cy := vr.B - c.Px(4) - ch
+				copyBtn.Layout(c, cx, cy, cw)
 			}
 		}
 		c.PopClip()

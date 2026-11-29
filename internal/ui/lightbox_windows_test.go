@@ -91,11 +91,20 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 	cSettled := NewCtx(1, fakeMetrics{}, cMorph.Now.Add(200*time.Millisecond), "", "", nil)
 	cSettled.Buttons = anims
 	layoutLightbox(cSettled, 1280, 720, img, 0, 1, true, true, 1, nil, func() {}, func() {}, func() {})
-	rec := &recorder{}
+	rec := &galleryRectRecorder{}
 	cSettled.Paint(rec)
 	joined := strings.Join(rec.texts, "|")
 	if !strings.Contains(joined, "Click again") || !strings.Contains(joined, "2 / 3 · 04:10") {
 		t.Fatalf("rendered texts = %q", joined)
+	}
+	// Image border and backdrop in Lightbox must use sharp corners (radius == 0).
+	if len(rec.roundRects) < 3 {
+		t.Fatalf("expected >= 3 RoundRects (scrim, border, image), got %d", len(rec.roundRects))
+	}
+	for idx, rr := range rec.roundRects[:3] {
+		if rr.rad != 0 {
+			t.Fatalf("lightbox surface/border %d radius = %v, want 0 (sharp corners)", idx, rr.rad)
+		}
 	}
 
 	// Direct2D bitmap cache dimension-mismatch regression test:

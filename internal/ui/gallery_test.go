@@ -64,18 +64,24 @@ func TestImageGalleryEmptyAndPeekVsDocked(t *testing.T) {
 	if len(recPeek.roundRects) == 0 || recPeek.roundRects[0].r.T > 200-24 {
 		t.Fatalf("peek card top = %+v, want <= %v to hide top rounded corners behind Notes card", recPeek.roundRects, 200-24)
 	}
-	// Thumbnail rects inside track should be sharp (rad == 0, no rounded border rect).
-	var sharpTiles int
+	// Thumbnail rects inside track should be sharp (rad == 0) with a 1px sharp border around inner fill.
+	var sharpBorders, sharpInner int
 	for _, rr := range recPeek.roundRects {
 		if rr.r.T >= 200 && rr.r.H() == galleryThumbH {
 			if rr.rad != 0 {
-				t.Fatalf("thumbnail rect has radius %v, want 0 (sharp corners)", rr.rad)
+				t.Fatalf("thumbnail border rect has radius %v, want 0 (sharp corners)", rr.rad)
 			}
-			sharpTiles++
+			sharpBorders++
+		}
+		if rr.r.T >= 200 && rr.r.H() == galleryThumbH-2 {
+			if rr.rad != 0 {
+				t.Fatalf("thumbnail inner rect has radius %v, want 0 (sharp corners)", rr.rad)
+			}
+			sharpInner++
 		}
 	}
-	if sharpTiles != len(items) {
-		t.Fatalf("sharp thumbnail rects = %d, want %d", sharpTiles, len(items))
+	if sharpBorders != len(items) || sharpInner != len(items) {
+		t.Fatalf("sharp borders=%d inner=%d, want %d each", sharpBorders, sharpInner, len(items))
 	}
 	hit, ok := cPeek.HitByID("gal:strip")
 	if !ok {
@@ -83,6 +89,13 @@ func TestImageGalleryEmptyAndPeekVsDocked(t *testing.T) {
 	}
 	if hit.R.L != 0 || hit.R.R != 600 {
 		t.Fatalf("peek rect horizontal bounds = [%v, %v], want [0, 600] matching notes card", hit.R.L, hit.R.R)
+	}
+	if hit.showsHand() || !hit.grabOnDrag {
+		t.Fatalf("strip cursor flags: showsHand=%v grabOnDrag=%v, want false/true", hit.showsHand(), hit.grabOnDrag)
+	}
+	tileHit, ok := cPeek.HitByID("gal:tile:img-001")
+	if !ok || !tileHit.showsHand() || !tileHit.grabOnDrag {
+		t.Fatalf("tile cursor flags: ok=%v showsHand=%v grabOnDrag=%v, want true/true/true", ok, tileHit.showsHand(), tileHit.grabOnDrag)
 	}
 
 	cDock := ctx("", nil)
@@ -174,7 +187,7 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 		t.Fatalf("expected ~300ms RepaintAfter, got %v", cEarly.nextRepaint)
 	}
 
-	// At >= 500ms hover: quick-copy (left of quick-delete) and quick-delete both appear.
+	// At >= 500ms hover: quick-delete (top-right) and quick-copy (bottom-right) both appear.
 	cReady := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
 	cReady.HoverSince = cReady.Now.Add(-550 * time.Millisecond)
 	g.Layout(cReady, 0, 0, 300)
@@ -186,8 +199,8 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	if !ok {
 		t.Fatal("copy button missing after 500ms hover")
 	}
-	if ch.R.R >= dh.R.L {
-		t.Fatalf("copy button (%v) should sit left of delete button (%v)", ch.R, dh.R)
+	if ch.R.T < dh.R.B || ch.R.R != dh.R.R {
+		t.Fatalf("copy button (%v) should sit bottom-right below delete button (%v)", ch.R, dh.R)
 	}
 	ch.OnClick()
 	if len(copied) != 1 || copied[0] != 0 {
@@ -224,7 +237,8 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 		t.Fatalf("Shift delete immediate flags = %v, want [false true]", deleted)
 	}
 
-	// ConfirmID renders compact dual-icon pill ([filled trash + check]) without wide text and hides quick-copy.
+	// ConfirmID renders compact dual-icon pill ([filled trash + check]) at top-right
+	// while keeping bottom-right quick-copy stationary with zero layout shift.
 	g.ConfirmID = "a"
 	anims := &ButtonAnims{}
 	cConf := NewCtx(1, fakeMetrics{}, cReady.Now, "", "", nil)
@@ -234,8 +248,12 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 	if !ok {
 		t.Fatal("confirm button missing")
 	}
-	if _, ok := cConf.HitByID("gal:copy:a"); ok {
-		t.Fatal("copy button should hide while confirming delete")
+	chConf, ok := cConf.HitByID("gal:copy:a")
+	if !ok {
+		t.Fatal("copy button missing at bottom-right while confirming delete")
+	}
+	if chConf.R != ch.R {
+		t.Fatalf("copy button shifted during delete confirmation: got %v, want %v", chConf.R, ch.R)
 	}
 	if dhConf.R.W() <= 24 || dhConf.R.W() > 48 {
 		t.Fatalf("dual-icon confirm button width = %v, want compact (24, 48]", dhConf.R.W())
@@ -299,5 +317,61 @@ func TestImageGalleryDragVsClickAndScrollToEnd(t *testing.T) {
 	hit.OnDrag(80, 30, true)   // release
 	if st.ScrollX < 100 || opened != -1 {
 		t.Fatalf("drag ScrollX=%v opened=%d, want ScrollX>=100 opened=-1", st.ScrollX, opened)
+	}
+}
+
+func TestImageGalleryShiftWheelAndGrabCursor(t *testing.T) {
+	if grabCursor() == 0 {
+		t.Fatal("grabCursor() returned 0")
+	}
+
+	var items []GalleryItem
+	for i := range 8 {
+		id := string(rune('a' + i))
+		pix := testGalleryPixels(240, 180, color.NRGBA{G: 160, A: 255})
+		items = append(items, GalleryItem{ID: id, Key: id, ThumbW: 240, ThumbH: 180, Pixels: func() []byte { return pix }})
+	}
+	st := &GalleryState{}
+	h := &host{
+		scale:  1,
+		scroll: map[string]float32{"page:notes": 0},
+		vsync: vsyncPacer{
+			wait: func() { time.Sleep(time.Hour) },
+			post: func(uintptr) {},
+		},
+	}
+	defer h.stopTimers()
+
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", h.scroll)
+	c.AddScroll(ScrollArea{ID: "page:notes", R: RectF{0, 0, 320, 400}, Max: 500})
+	ImageGallery{ID: "gal", Items: items, State: st, Peek: true}.Layout(c, 0, 20, 320)
+	h.last = c
+
+	// Point inside gallery strip: unmodified wheel scrolls the outer vertical page, not gallery.
+	wheelNeg := int16(-60)
+	lp := uintptr(uint16(60)) | uintptr(uint16(40))<<16
+	h.handle(wmMouseWheel, uintptr(uint16(wheelNeg))<<16, lp)
+	if h.scroll["page:notes"] <= 0 {
+		t.Fatalf("unmodified wheel over gallery should scroll page vertically, got %v", h.scroll["page:notes"])
+	}
+	if h.scroll["gal:scroll"] != 0 {
+		t.Fatalf("unmodified wheel unexpectedly scrolled gallery horizontally: %v", h.scroll["gal:scroll"])
+	}
+
+	// Shift + wheel over gallery strip scrolls gallery horizontally without moving vertical page.
+	prevPage := h.scroll["page:notes"]
+	h.handle(wmMouseWheel, uintptr(uint16(wheelNeg))<<16|mkShift, lp)
+	if h.scroll["gal:scroll"] <= 0 {
+		t.Fatalf("Shift+wheel over gallery should scroll horizontally, got %v", h.scroll["gal:scroll"])
+	}
+	if h.scroll["page:notes"] != prevPage {
+		t.Fatalf("Shift+wheel changed vertical page scroll from %v to %v", prevPage, h.scroll["page:notes"])
+	}
+
+	// Re-layout syncs st.ScrollX from host scroll.
+	c2 := NewCtx(1, fakeMetrics{}, time.Now(), "", "", h.scroll)
+	ImageGallery{ID: "gal", Items: items, State: st, Peek: true}.Layout(c2, 0, 20, 320)
+	if st.ScrollX != h.scroll["gal:scroll"] {
+		t.Fatalf("gallery State.ScrollX = %v, want synced %v", st.ScrollX, h.scroll["gal:scroll"])
 	}
 }
