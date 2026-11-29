@@ -327,11 +327,13 @@ type MenuOption struct {
 	OnClick func()
 }
 
-// MenuButton is a pill button that opens a dropdown menu popover anchored below it.
+// MenuButton is a pill (or Plain borderless text link) button that opens a
+// dropdown menu popover anchored below it.
 type MenuButton struct {
 	ID         string
 	Label      string
 	Glyph      string
+	Plain      bool // borderless CaptionRow-style text link with icons instead of pill
 	Primary    bool
 	Disabled   bool
 	Small      bool
@@ -357,7 +359,20 @@ func (m MenuButton) asButton() Button {
 }
 
 func (m MenuButton) Width(c *Ctx) float32 {
+	if m.Plain {
+		w := float32(math.Ceil(float64(c.M.TextWidth(m.Label, c.F(fontBody))))) + c.Px(4)
+		if m.Glyph != "" {
+			w += c.Px(22)
+		}
+		if m.Chevron {
+			w += c.Px(16)
+		}
+		return w
+	}
 	w := m.asButton().Width(c)
+	if m.Small && m.Glyph != "" {
+		w += c.Px(2)
+	}
 	if m.Chevron {
 		w += c.Px(16)
 	}
@@ -365,11 +380,47 @@ func (m MenuButton) Width(c *Ctx) float32 {
 }
 
 func (m MenuButton) Layout(c *Ctx, x, y, w float32) float32 {
-	b := m.asButton()
-	bw := b.Width(c)
-	if m.Chevron {
-		bw += c.Px(16)
+	bw := m.Width(c)
+	if m.Plain {
+		bh := c.Px(28)
+		r := RectF{x, y, x + bw, y + bh}
+		text := col(ColMuted)
+		if !m.Disabled && (c.Hover == m.ID || m.Open) {
+			text = col(ColText)
+		}
+		if m.Disabled {
+			text.A *= 0.35
+		}
+		c.Draw(func(cv Canvas) {
+			lx, rx := r.L, r.R
+			if m.Glyph != "" {
+				DrawIcon(cv, m.Glyph, RectF{r.L, r.T, r.L + c.Px(16), r.B}, c.Px(15), text)
+				lx = r.L + c.Px(22)
+			}
+			if m.Chevron {
+				cr := RectF{r.R - c.Px(12), r.T, r.R, r.B}
+				DrawIcon(cv, GlyphDown, cr, c.Px(12), text)
+				rx = cr.L - c.Px(4)
+			}
+			if m.Label != "" {
+				cv.Text(m.Label, RectF{lx, r.T, rx, r.B}, c.F(fontBody), text)
+			}
+		})
+		if !m.Disabled && m.OnToggle != nil {
+			c.Click(m.ID, r, m.OnToggle)
+		}
+		if m.Open && !m.Disabled && len(m.Items) > 0 {
+			clip := c.ClipRect()
+			c.Overlay(func(oc *Ctx) {
+				m.layoutMenu(oc, r, clip)
+			})
+		} else {
+			delete(c.Scroll, m.ID+":scroll")
+		}
+		return bh
 	}
+
+	b := m.asButton()
 	bh := b.height(c)
 	r := RectF{x, y, x + bw, y + bh}
 

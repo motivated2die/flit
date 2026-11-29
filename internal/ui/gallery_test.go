@@ -211,6 +211,32 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 		t.Fatalf("normal delete immediate flags = %v, want [false]", deleted)
 	}
 
+	// Moving onto a button and back onto the same tile (with reset HoverSince)
+	// keeps both buttons visible until the pointer leaves that image.
+	cOnBtn := NewCtx(1, fakeMetrics{}, cReady.Now.Add(10*time.Millisecond), "gal:del:a", "", nil)
+	cOnBtn.HoverSince = cOnBtn.Now
+	g.Layout(cOnBtn, 0, 0, 300)
+	cBackOnTile := NewCtx(1, fakeMetrics{}, cOnBtn.Now.Add(10*time.Millisecond), "gal:tile:a", "", nil)
+	cBackOnTile.HoverSince = cBackOnTile.Now
+	g.Layout(cBackOnTile, 0, 0, 300)
+	if _, ok := cBackOnTile.HitByID("gal:del:a"); !ok {
+		t.Fatal("delete button disappeared when pointer moved back onto same image")
+	}
+	if _, ok := cBackOnTile.HitByID("gal:copy:a"); !ok {
+		t.Fatal("copy button disappeared when pointer moved back onto same image")
+	}
+
+	// Leaving the image (moving to strip background or another tile) clears the latch.
+	cLeave := NewCtx(1, fakeMetrics{}, cBackOnTile.Now.Add(10*time.Millisecond), "gal:tile:b", "", nil)
+	cLeave.HoverSince = cLeave.Now
+	g.Layout(cLeave, 0, 0, 300)
+	if st.HoverShownID != "" {
+		t.Fatalf("HoverShownID = %q after leaving image a, want empty", st.HoverShownID)
+	}
+	if _, ok := cLeave.HitByID("gal:del:a"); ok {
+		t.Fatal("tile a delete button should hide after moving to tile b")
+	}
+
 	// CopiedID keeps quick-copy visible as checkmark even without tile hover.
 	g.CopiedID = "a"
 	cCopied := ctx("", nil)

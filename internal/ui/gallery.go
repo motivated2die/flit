@@ -58,14 +58,15 @@ type GalleryItem struct {
 // GalleryState persists horizontal scroll, drag tracking, and smooth scroll-to-end
 // state across repaints for one session gallery.
 type GalleryState struct {
-	ScrollX     float32
-	TargetX     float32
-	Animating   bool
-	ScrollToEnd bool
-	Dragging    bool
-	DragStartX  float32
-	DragStartSc float32
-	DragMoved   bool
+	ScrollX      float32
+	TargetX      float32
+	Animating    bool
+	ScrollToEnd  bool
+	Dragging     bool
+	DragStartX   float32
+	DragStartSc  float32
+	DragMoved    bool
+	HoverShownID string // latches hover actions open while pointer stays on the same thumbnail or its buttons
 }
 
 // ImageGallery is a compact horizontal thumbnail strip with click-and-drag
@@ -295,6 +296,7 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 			if !st.Dragging {
 				st.Dragging = true
 				st.Animating = false
+				st.HoverShownID = ""
 				st.DragMoved = false
 				st.DragStartX = px
 				st.DragStartSc = st.ScrollX
@@ -334,8 +336,20 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 
+	hoveredItem := ""
+	for _, it := range g.Items {
+		if c.Hover == g.ID+":tile:"+it.ID || c.Hover == g.ID+":del:"+it.ID || c.Hover == g.ID+":copy:"+it.ID {
+			hoveredItem = it.ID
+			break
+		}
+	}
+	if st.Dragging || hoveredItem == "" || hoveredItem != st.HoverShownID {
+		st.HoverShownID = ""
+	}
+
 	// Render top-right quick-delete and bottom-right quick-copy Buttons
-	// (500ms hover delay, or instant when Shift held).
+	// (500ms hover delay, kept visible while pointer stays on the same image
+	// or its buttons; instant when Shift held).
 	if !st.Dragging && (g.OnDelete != nil || g.OnCopy != nil) {
 		c.PushClip(cardRect)
 		for i, it := range g.Items {
@@ -348,8 +362,13 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 			copyID := g.ID + ":copy:" + it.ID
 			confirming := g.ConfirmID == it.ID
 			copied := g.CopiedID == it.ID
+			onBtn := c.Hover == delID || c.Hover == copyID
+			if onBtn {
+				st.HoverShownID = it.ID
+			}
+			latched := st.HoverShownID == it.ID && hoveredItem == it.ID
 
-			showActions := confirming || copied || c.Hover == delID || c.Hover == copyID || (c.Hover == tileID && c.Shift)
+			showActions := confirming || copied || latched || onBtn || (c.Hover == tileID && c.Shift)
 			if !showActions && c.Hover == tileID {
 				var elapsed time.Duration
 				if !c.HoverSince.IsZero() {
@@ -357,6 +376,7 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				}
 				if elapsed >= galleryHoverDel {
 					showActions = true
+					st.HoverShownID = it.ID
 				} else {
 					c.RepaintAfter(galleryHoverDel - elapsed)
 				}

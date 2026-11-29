@@ -358,27 +358,24 @@ func (a *App) notesSection(s *session.Session, caption bool) []ui.Node {
 		if a.copied == key && time.Since(a.copiedAt) < copiedFor {
 			label, glyph = "Copied", ui.GlyphCheck
 		}
-		right = ui.Inset{
-			Top: 3,
-			Child: ui.MenuButton{
-				ID:         key,
-				Label:      label,
-				Glyph:      glyph,
-				Small:      true,
-				Chevron:    true,
-				AlignRight: true,
-				Open:       a.notesCopyMenuOpen,
-				OnToggle: func() {
-					a.copyMenuOpen = false
-					a.notesCopyMenuOpen = !a.notesCopyMenuOpen
-					a.invalidate()
-				},
-				OnClose: func() {
-					a.notesCopyMenuOpen = false
-					a.invalidate()
-				},
-				Items: a.notesCopyMenuOptions(s, hasText, gc),
+		right = ui.MenuButton{
+			ID:         key,
+			Label:      label,
+			Glyph:      glyph,
+			Plain:      true,
+			Chevron:    true,
+			AlignRight: true,
+			Open:       a.notesCopyMenuOpen,
+			OnToggle: func() {
+				a.copyMenuOpen = false
+				a.notesCopyMenuOpen = !a.notesCopyMenuOpen
+				a.invalidate()
 			},
+			OnClose: func() {
+				a.notesCopyMenuOpen = false
+				a.invalidate()
+			},
+			Items: a.notesCopyMenuOptions(s, hasText, gc),
 		}
 	}
 	minH := float32(120)
