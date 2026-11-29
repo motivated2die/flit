@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"image"
 	"math"
 	"strings"
 	"time"
@@ -1067,10 +1068,11 @@ func (h *host) editorChar(u uint16) {
 // editorEnv is what the focused editor's keys may use.
 func (h *host) editorEnv() *EditorEnv {
 	return &EditorEnv{
-		SetClipboard: func(text, html string) { _ = SetClipboardRich(h.hwnd, text, html) },
-		Clipboard:    func() string { return ClipboardText(h.hwnd) },
-		Blur:         func() { h.setFocus("") },
-		GoalX:        &h.goalX,
+		SetClipboard:   func(text, html string) { _ = SetClipboardRich(h.hwnd, text, html) },
+		Clipboard:      func() string { return ClipboardText(h.hwnd) },
+		ClipboardImage: func() (image.Image, []string) { return ClipboardImage(h.hwnd) },
+		Blur:           func() { h.setFocus("") },
+		GoalX:          &h.goalX,
 	}
 }
 

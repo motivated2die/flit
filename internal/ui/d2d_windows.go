@@ -877,7 +877,7 @@ func (p *Painter) drawBitmap(key string, dst RectF, srcW, srcH int, opacity floa
 		if len(pix) < 4*srcW*srcH {
 			return
 		}
-		if len(bmps) >= 16 { // sizes come and go with scales and panel heights
+		if len(bmps) >= 128 { // keep gallery thumbnails and UI bitmaps warm across repaints
 			for k, b := range bmps {
 				b.release()
 				delete(bmps, k)

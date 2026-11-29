@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"math"
 	"time"
 )
@@ -191,9 +192,10 @@ type Mods struct{ Ctrl, Shift, Alt bool }
 
 // EditorEnv is what a focused editor's keys may use from the window.
 type EditorEnv struct {
-	SetClipboard func(text, html string) // text, and HTML for rich paste ("" for none)
-	Clipboard    func() string
-	Blur         func() // let go of the keyboard
+	SetClipboard   func(text, html string) // text, and HTML for rich paste ("" for none)
+	Clipboard      func() string
+	ClipboardImage func() (image.Image, []string) // image or file list on clipboard when no text is present
+	Blur           func()                         // let go of the keyboard
 	// GoalX is where Up and Down aim, kept between them (negative: none,
 	// the caret's own x).
 	GoalX *float32

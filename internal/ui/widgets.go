@@ -36,6 +36,7 @@ const (
 	GlyphDocument       = "file-text"
 	GlyphBack           = "arrow-left"
 	GlyphChevron        = "chevron-right"
+	GlyphChevronLeft    = "chevron-left"
 	GlyphRefresh        = "refresh"
 	GlyphCheck          = "check"
 	GlyphWarning        = "alert-triangle"

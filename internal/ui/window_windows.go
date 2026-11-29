@@ -40,6 +40,11 @@ type Window struct {
 	// OnBack runs when the mouse browser Back button (XBUTTON1) or a
 	// browser-back APPCOMMAND is triggered.
 	OnBack func()
+	// OnDropFiles receives file paths dropped onto the window via Explorer.
+	OnDropFiles func(paths []string)
+	// OnPasteImage receives Ctrl+V clipboard image/file pastes when no editor
+	// or text field consumed the paste.
+	OnPasteImage func(img image.Image, files []string)
 }
 
 const (
@@ -56,6 +61,7 @@ const (
 
 	wmNcCalcSize          = 0x0083
 	wmNcHitTest           = 0x0084
+	wmDropFiles           = 0x0233
 	wmXButtonUp           = 0x020C
 	wmAppCommand          = 0x0319
 	xButton1              = 1
@@ -113,6 +119,7 @@ func NewWindow(title string) (*Window, error) {
 		return nil, fmt.Errorf("creating the window: %w", err)
 	}
 	w := &Window{host: host{hwnd: h, metrics: m, scroll: map[string]float32{}, bg: col(ColBase), bgBrush: windowBgBrush}}
+	acceptDrops(h)
 	w.layout = func(c *Ctx, cw, ch float32) {
 		if w.Build != nil {
 			f := w.Build()
@@ -453,10 +460,23 @@ func windowProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 			return hit // the side and bottom frame stay native
 		}
 		return w.hitTest(lp)
+	case wmDropFiles:
+		if w.OnDropFiles != nil {
+			if paths := readDropFiles(wp); len(paths) > 0 {
+				w.OnDropFiles(paths)
+			}
+		}
+		return 0
 	case wmKeyDown:
 		if wp == vkEscape && w.OnEscape != nil {
 			w.OnEscape()
 			return 0
+		}
+		if wp == 'V' && keyDown(vkControl) && !keyDown(vkMenu) && w.OnPasteImage != nil && ClipboardText(hwnd) == "" {
+			if img, files := ClipboardImage(hwnd); img != nil || len(files) > 0 {
+				w.OnPasteImage(img, files)
+				return 0
+			}
 		}
 	case wmXButtonUp:
 		if (wp>>16)&0xFFFF == xButton1 && w.OnBack != nil {

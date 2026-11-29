@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"time"
 	"unsafe"
@@ -24,8 +25,16 @@ type FloatWindow struct {
 
 	// Build returns the content node (a NotesEditor in pinned mode).
 	Build func() Node
+	// BuildFooter returns an optional node docked beneath the scrollable notes
+	// (the horizontal thumbnail gallery when screenshots exist).
+	BuildFooter func() Node
 	// OnClose runs on WM_CLOSE (e.g. Alt+F4); if nil, the window hides.
 	OnClose func()
+	// OnDropFiles receives file paths dropped onto the floating window.
+	OnDropFiles func(paths []string)
+	// OnPasteImage receives Ctrl+V clipboard image/file pastes when the
+	// editor does not have keyboard focus.
+	OnPasteImage func(img image.Image, files []string)
 	// OnDragMove runs while the floating window is being dragged by the user
 	// (screen coordinates of the cursor and the proposed window top edge).
 	OnDragMove func(cursorX, cursorY, winTop int32)
@@ -91,6 +100,7 @@ func NewFloatWindow(title string) (*FloatWindow, error) {
 		return nil, fmt.Errorf("creating the float window: %w", err)
 	}
 	f := &FloatWindow{host: host{hwnd: h, metrics: m, scroll: map[string]float32{}, bg: col(ColCard), bgBrush: floatBgBrush}}
+	acceptDrops(h)
 	f.layout = func(c *Ctx, cw, ch float32) {
 		f.layoutContent(c, cw, ch)
 	}
@@ -145,14 +155,27 @@ func (f *FloatWindow) layoutContent(c *Ctx, w, h float32) {
 	if node == nil {
 		return
 	}
+	var footer Node
+	var footerH float32
+	if f.BuildFooter != nil {
+		footer = f.BuildFooter()
+		if footer != nil {
+			probe := NewCtx(c.Scale, c.M, c.Now, "", "", nil)
+			footerH = footer.Layout(probe, 0, 0, w)
+			if footerH <= 0 {
+				footer = nil
+			}
+		}
+	}
+	bodyH := max(0, h-footerH)
 	pad := c.Px(floatPad)
 	off := c.Scroll[floatScrollID]
-	view := RectF{0, 0, w, h}
+	view := RectF{0, 0, w, bodyH}
 	c.PushClip(view)
 	ph := node.Layout(c, pad, pad-off, w-2*pad)
 	c.PopClip()
 
-	maxScroll := max(0, ph+2*pad-h)
+	maxScroll := max(0, ph+2*pad-bodyH)
 	if c.Scroll[floatScrollID] > maxScroll {
 		c.Scroll[floatScrollID] = maxScroll
 	}
@@ -171,19 +194,22 @@ func (f *FloatWindow) layoutContent(c *Ctx, w, h float32) {
 		}
 		c.keepView = nil
 	}
-	if maxScroll > 0 {
+	if maxScroll > 0 && bodyH > c.Px(24) {
 		top := c.Px(8)
 		drawScrollbar(c, scrollbarConfig{
 			ScrollID:   floatScrollID,
 			RightX:     w - c.Px(3),
 			TrackTop:   top,
-			TrackH:     h - 2*top,
-			ViewH:      h,
+			TrackH:     bodyH - 2*top,
+			ViewH:      bodyH,
 			ContentH:   ph + 2*pad,
 			ContentTop: pad,
 			Offset:     off,
 			MaxScroll:  maxScroll,
 		})
+	}
+	if footer != nil {
+		footer.Layout(c, 0, bodyH, w)
 	}
 	c.FlushOverlays()
 }
@@ -469,6 +495,20 @@ func floatProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 		}
 		f.hasPreDrag = false
 		return 0
+	case wmDropFiles:
+		if f.OnDropFiles != nil {
+			if paths := readDropFiles(wp); len(paths) > 0 {
+				f.OnDropFiles(paths)
+			}
+		}
+		return 0
+	case wmKeyDown:
+		if wp == 'V' && keyDown(vkControl) && !keyDown(vkMenu) && f.OnPasteImage != nil && ClipboardText(hwnd) == "" {
+			if img, files := ClipboardImage(hwnd); img != nil || len(files) > 0 {
+				f.OnPasteImage(img, files)
+				return 0
+			}
+		}
 	case wmClose:
 		if f.OnClose != nil {
 			f.OnClose()
