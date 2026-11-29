@@ -76,20 +76,21 @@ type ImageGallery struct {
 	Items     []GalleryItem
 	State     *GalleryState
 	Peek      bool   // true: two-layer peeking card under Notes card; false: docked FloatWindow footer
-	ConfirmID string // item ID currently showing "Click again" confirmation
+	ConfirmID string // item ID currently showing compact dual-icon confirmation
 	OnOpen    func(index int)
 	OnDelete  func(index int, immediate bool)
 }
 
 const (
-	galleryThumbH    = 54 // ~20% shorter than 68px for compact horizontal strip
-	galleryThumbMinW = 40
-	galleryThumbMaxW = 120
-	galleryGap       = 8
-	galleryPadY      = 8
-	galleryPadX      = 10
-	galleryFadeW     = 34
-	galleryHoverDel  = 500 * time.Millisecond
+	galleryThumbH      = 54 // ~20% shorter than 68px for compact horizontal strip
+	galleryThumbMinW   = 40
+	galleryThumbMaxW   = 120
+	galleryGap         = 8
+	galleryPadY        = 8
+	galleryPadX        = 10
+	galleryPeekOverlap = 28 // extends well above Notes card's 10px bottom radius so gallery's top corners stay hidden
+	galleryFadeW       = 34
+	galleryHoverDel    = 500 * time.Millisecond
 )
 
 func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
@@ -165,7 +166,7 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	edge := max(1, c.Px(1))
 	peekTop := y
 	if g.Peek {
-		peekTop = y - c.Px(12)
+		peekTop = y - c.Px(galleryPeekOverlap)
 	}
 	bgClip := RectF{cardL, peekTop, cardR, y + h}
 	c.Draw(func(cv Canvas) {
@@ -181,10 +182,9 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	})
 
 	tileTop := y + padY
-	tileRad := c.Px(6)
 	tileRects := make([]RectF, len(g.Items))
 	visRects := make([]RectF, len(g.Items))
-	trackClip := RectF{trackL, tileTop - edge, trackR, tileTop + thumbH + edge}
+	trackClip := RectF{trackL, tileTop, trackR, tileTop + thumbH}
 
 	cx := trackL - st.ScrollX
 	for i := range g.Items {
@@ -206,14 +206,12 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				continue
 			}
 
-			cv.RoundRect(tr, tileRad, col(ColEdge))
-			inner := tr.Inset(edge)
-			cv.RoundRect(inner, max(1, tileRad-edge), col(ColControl))
+			cv.RoundRect(tr, 0, col(ColControl))
 
 			if it.Pixels != nil && it.ThumbW > 0 && it.ThumbH > 0 {
 				if pix := it.Pixels(); len(pix) >= 4*it.ThumbW*it.ThumbH {
-					dst := coverFitRect(inner, it.ThumbW, it.ThumbH)
-					cv.PushClip(inner)
+					dst := coverFitRect(tr, it.ThumbW, it.ThumbH)
+					cv.PushClip(tr)
 					cv.ScaledBitmap(it.Key, dst, it.ThumbW, it.ThumbH, 1, func() []byte { return pix })
 					cv.PopClip()
 				}
@@ -224,8 +222,8 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				tsW := c.M.TextWidth(it.Timestamp, tsFont) + c.Px(8)
 				tsH := c.Px(14)
 				padB := c.Px(3)
-				if tsW+2*padB <= inner.W() {
-					pill := RectF{inner.L + padB, inner.B - padB - tsH, inner.L + padB + tsW, inner.B - padB}
+				if tsW+2*padB <= tr.W() {
+					pill := RectF{tr.L + padB, tr.B - padB - tsH, tr.L + padB + tsW, tr.B - padB}
 					cv.RoundRect(pill, c.Px(3.5), RGBA(ColInkOnLight, 0.76))
 					cv.Text(it.Timestamp, pill, tsFont, col(ColInkOnDark))
 				}
@@ -360,7 +358,8 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				},
 			}
 			if confirming && !immediate {
-				btn.Label = "Click again"
+				btn.Glyph = GlyphDeleteFilled
+				btn.TrailGlyph = GlyphCheck
 				btn.HoverDanger = false
 				btn.Danger = true
 			}

@@ -8,6 +8,28 @@ import (
 	"time"
 )
 
+type galleryRectRecorder struct {
+	recorder
+	roundRects []struct {
+		r   RectF
+		rad float32
+	}
+	polys int
+}
+
+func (g *galleryRectRecorder) RoundRect(r RectF, rad float32, _ ColorF) {
+	g.roundRects = append(g.roundRects, struct {
+		r   RectF
+		rad float32
+	}{r, rad})
+}
+
+func (g *galleryRectRecorder) Polygons(p [][]PointF, _ ColorF) {
+	if len(p) > 0 {
+		g.polys++
+	}
+}
+
 func testGalleryPixels(w, h int, col color.NRGBA) []byte {
 	im := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
@@ -30,11 +52,30 @@ func TestImageGalleryEmptyAndPeekVsDocked(t *testing.T) {
 		{ID: "img-002", Key: "k2", ThumbW: 360, ThumbH: 180, Pixels: func() []byte { return testGalleryPixels(360, 180, color.NRGBA{G: 200, A: 255}) }},
 	}
 
-	// Compact height (~20% shorter) and matching full width in both Peek and Docked modes.
+	// Compact height (~20% shorter), sharp thumbnail corners, deep Peek overlap (>20px above y),
+	// and matching full width in both Peek and Docked modes.
 	cPeek := ctx("", nil)
 	hPeek := (ImageGallery{ID: "gal", Items: items, State: &GalleryState{}, Peek: true}).Layout(cPeek, 0, 200, 600)
 	if want := float32(galleryThumbH + 2*galleryPadY); hPeek != want {
 		t.Fatalf("peek height = %v, want %v", hPeek, want)
+	}
+	recPeek := &galleryRectRecorder{}
+	cPeek.Paint(recPeek)
+	if len(recPeek.roundRects) == 0 || recPeek.roundRects[0].r.T > 200-24 {
+		t.Fatalf("peek card top = %+v, want <= %v to hide top rounded corners behind Notes card", recPeek.roundRects, 200-24)
+	}
+	// Thumbnail rects inside track should be sharp (rad == 0, no rounded border rect).
+	var sharpTiles int
+	for _, rr := range recPeek.roundRects {
+		if rr.r.T >= 200 && rr.r.H() == galleryThumbH {
+			if rr.rad != 0 {
+				t.Fatalf("thumbnail rect has radius %v, want 0 (sharp corners)", rr.rad)
+			}
+			sharpTiles++
+		}
+	}
+	if sharpTiles != len(items) {
+		t.Fatalf("sharp thumbnail rects = %d, want %d", sharpTiles, len(items))
 	}
 	hit, ok := cPeek.HitByID("gal:strip")
 	if !ok {
@@ -155,14 +196,36 @@ func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
 		t.Fatalf("Shift delete immediate flags = %v, want [false true]", deleted)
 	}
 
-	// ConfirmID renders "Click again" label.
+	// ConfirmID renders compact dual-icon pill ([filled trash + check]) without wide text.
 	g.ConfirmID = "a"
-	cConf := ctx("", nil)
+	anims := &ButtonAnims{}
+	cConf := NewCtx(1, fakeMetrics{}, cReady.Now, "", "", nil)
+	cConf.Buttons = anims
 	g.Layout(cConf, 0, 0, 300)
-	recConf := &recorder{}
+	dhConf, ok := cConf.HitByID("gal:del:a")
+	if !ok {
+		t.Fatal("confirm button missing")
+	}
+	if dhConf.R.W() <= 24 || dhConf.R.W() > 48 {
+		t.Fatalf("dual-icon confirm button width = %v, want compact (24, 48]", dhConf.R.W())
+	}
+	recConf := &galleryRectRecorder{}
 	cConf.Paint(recConf)
-	if !strings.Contains(strings.Join(recConf.texts, "|"), "Click again") {
-		t.Fatalf("confirm texts = %v, missing 'Click again'", recConf.texts)
+	if strings.Contains(strings.Join(recConf.texts, "|"), "Click again") {
+		t.Fatalf("confirm texts = %v, should use dual icons instead of 'Click again'", recConf.texts)
+	}
+	if recConf.polys < 2 {
+		t.Fatalf("dual-icon polygon count = %d, want >= 2 (filled trash + check)", recConf.polys)
+	}
+
+	// Transitioning back from dual-icon -> single trash morphs smoothly via ButtonAnims.
+	g.ConfirmID = ""
+	cBack := NewCtx(1, fakeMetrics{}, cConf.Now.Add(20*time.Millisecond), "gal:tile:a", "", nil)
+	cBack.HoverSince = cBack.Now.Add(-600 * time.Millisecond)
+	cBack.Buttons = anims
+	g.Layout(cBack, 0, 0, 300)
+	if !cBack.AnimatingFast {
+		t.Fatal("expected ButtonAnims morph animation when toggling dual-icon confirm")
 	}
 }
 

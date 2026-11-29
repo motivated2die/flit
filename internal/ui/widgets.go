@@ -49,6 +49,7 @@ const (
 	GlyphPlay           = "player-play-filled"
 	GlyphPause          = "player-pause-filled"
 	GlyphDelete         = "trash"
+	GlyphDeleteFilled   = "trash-filled"
 	GlyphArticle        = "file-text" // a meeting with notes / Meetings nav
 	GlyphFileSignal     = "file-signal"
 	GlyphFileTextAI     = "file-text-ai"
@@ -450,14 +451,15 @@ func (Divider) Layout(c *Ctx, x, y, w float32) float32 {
 // Button is a pill with a label and an optional glyph. Primary buttons are
 // white with dark text; others are grey.
 type Button struct {
-	ID       string
-	Label    string
-	Glyph    string
-	Primary  bool
-	Disabled bool
-	Large    bool // a page's main action: taller, larger text
-	Small    bool // a chip: as low as the sidebar's update pill
-	Danger   bool // destructive: red text (red fill while hovered)
+	ID         string
+	Label      string
+	Glyph      string
+	TrailGlyph string // optional second icon beside Glyph when Label is empty (compact dual-icon pill)
+	Primary    bool
+	Disabled   bool
+	Large      bool // a page's main action: taller, larger text
+	Small      bool // a chip: as low as the sidebar's update pill
+	Danger     bool // destructive: red text (red fill while hovered)
 	// HoverDanger stays neutral until hovered, then turns red (Quit).
 	HoverDanger bool
 	// MorphKey, when set, links distinct button IDs that occupy the same
@@ -485,9 +487,24 @@ func (b Button) font() Font {
 	return f
 }
 
+func (b Button) dualMetrics(c *Ctx) (gx, gw, igap float32) {
+	switch {
+	case b.Large:
+		return c.Px(14), c.Px(16), c.Px(4)
+	case b.Small:
+		return c.Px(6), c.Px(13), c.Px(3)
+	default:
+		return c.Px(10), c.Px(16), c.Px(4)
+	}
+}
+
 func (b Button) naturalWidth(c *Ctx) float32 {
 	if b.iconOnly() {
 		return b.height(c) // round
+	}
+	if b.dualIcon() {
+		gx, gw, igap := b.dualMetrics(c)
+		return 2*gx + 2*gw + igap
 	}
 	pad := c.Px(16)
 	switch {
@@ -521,8 +538,11 @@ func (b Button) Width(c *Ctx) float32 {
 	return targetW
 }
 
-// iconOnly: a glyph without a label makes a round button.
-func (b Button) iconOnly() bool { return b.Label == "" && b.Glyph != "" }
+// iconOnly: a single glyph without a label or trailing glyph makes a round button.
+func (b Button) iconOnly() bool { return b.Label == "" && b.Glyph != "" && b.TrailGlyph == "" }
+
+// dualIcon: two icons side-by-side without a label makes a compact pill.
+func (b Button) dualIcon() bool { return b.Label == "" && b.Glyph != "" && b.TrailGlyph != "" }
 
 func (b Button) height(c *Ctx) float32 {
 	switch {
@@ -582,7 +602,7 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	vis := btnVisual{p: 1, fill: fill, ink: text}
 	if c.Buttons != nil && key != "" {
-		vis = c.Buttons.visual(key, b.Label, b.Glyph, fill, text, b.iconOnly(), c.Now)
+		vis = c.Buttons.visual(key, b.Label, b.Glyph, b.TrailGlyph, fill, text, b.iconOnly(), c.Now)
 		if vis.animating {
 			c.Animating = true
 			c.AnimatingFast = true
@@ -603,6 +623,10 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	if b.Small {
 		gw = c.Px(13)
 	}
+	_, _, igap := b.dualMetrics(c)
+	if b.dualIcon() {
+		gx, gw, igap = b.dualMetrics(c)
+	}
 	grLeft := RectF{r.L + gx, r.T, r.L + gx + gw, r.B}
 	grCenter := RectF{r.L + (r.W()-gw)/2, r.T, r.L + (r.W()+gw)/2, r.B}
 	gr := grLeft
@@ -611,7 +635,7 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	if vis.animating && b.iconOnly() != vis.prevIconOnly {
 		// Smoothly slide the icon between centered (icon-only) and left-padded
-		// (icon+label) as the pill expands or collapses.
+		// (icon+label or dual-icon) as the pill expands or collapses.
 		st := float32(EaseOut(vis.p))
 		fromL, toL := grLeft.L, grCenter.L
 		if !b.iconOnly() {
@@ -620,8 +644,9 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 		il := fromL + (toL-fromL)*st
 		gr = RectF{il, r.T, il + gw, r.B}
 	}
+	grTrail := RectF{gr.R + igap, r.T, gr.R + igap + gw, r.B}
 	tr := RectF{r.L, r.T, r.R, r.B}
-	if b.Glyph != "" && !b.iconOnly() {
+	if b.Glyph != "" && !b.iconOnly() && !b.dualIcon() {
 		tr.L = gr.R + c.Px(5)
 		tr.R = r.R - c.Px(10)
 	}
@@ -655,6 +680,19 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 			}
 			if ga > 0.01 {
 				DrawIcon(cv, b.Glyph, gr, gw, scaleAlpha(text, ga))
+			}
+		}
+		// Outgoing / current trailing glyph for compact dual-icon buttons.
+		if vis.animating && vis.prevTrailGlyph != "" && vis.prevTrailGlyph != b.TrailGlyph && outA > 0.01 {
+			DrawIcon(cv, vis.prevTrailGlyph, grTrail, gw, scaleAlpha(text, outA))
+		}
+		if b.TrailGlyph != "" {
+			ta := float32(1)
+			if vis.animating && vis.prevTrailGlyph != b.TrailGlyph {
+				ta = inA
+			}
+			if ta > 0.01 {
+				DrawIcon(cv, b.TrailGlyph, grTrail, gw, scaleAlpha(text, ta))
 			}
 		}
 		// Outgoing label fades out briskly before incoming text settles.

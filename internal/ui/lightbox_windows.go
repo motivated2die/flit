@@ -30,6 +30,7 @@ type Lightbox struct {
 	last           *Ctx
 	buttons        ButtonAnims
 	animating      bool
+	openedAt       time.Time
 	confirmDel     bool
 	confirmAt      time.Time
 
@@ -42,6 +43,7 @@ type Lightbox struct {
 const (
 	lightboxClass            = "flit.Lightbox"
 	lightboxDeleteConfirmAge = 5 * time.Second
+	lightboxOpenDur          = 150 * time.Millisecond
 	timerLightboxAnim        = 10
 	timerLightboxConfirm     = 11
 )
@@ -97,6 +99,7 @@ func (lb *Lightbox) Open(ownerHwnd uintptr) {
 	lb.hover, lb.pressed = "", ""
 	lb.confirmDel = false
 	lb.buttons = ButtonAnims{}
+	lb.openedAt = time.Now()
 	lb.syncMonitor(ownerHwnd)
 	lb.Refresh()
 	procSetWindowPos.Call(lb.hwnd, hwndTopmost, uintptr(lb.mon.L), uintptr(lb.mon.T),
@@ -110,6 +113,7 @@ func (lb *Lightbox) Close() {
 		return
 	}
 	lb.stopTimers()
+	lb.openedAt = time.Time{}
 	lb.confirmDel = false
 	lb.hover, lb.pressed = "", ""
 	lb.buttons = ButtonAnims{}
@@ -167,10 +171,20 @@ func (lb *Lightbox) Refresh() {
 		lb.confirmDel = false
 	}
 
+	openEase := float32(1)
+	if !lb.openedAt.IsZero() {
+		if p := float64(time.Since(lb.openedAt)) / float64(lightboxOpenDur); p < 1 {
+			if p < 0 {
+				p = 0
+			}
+			openEase = float32(EaseOut(p))
+		}
+	}
+
 	c := NewCtx(lb.scale, lb.metrics, time.Now(), lb.hover, lb.pressed, nil)
 	c.Buttons = &lb.buttons
 	c.Shift = keyDown(vkShift)
-	layoutLightbox(c, float32(lb.surf.W), float32(lb.surf.H), img, idx, total, lb.confirmDel,
+	layoutLightbox(c, float32(lb.surf.W), float32(lb.surf.H), img, idx, total, lb.confirmDel, openEase,
 		func(d int) {
 			lb.confirmDel = false
 			if lb.OnStep != nil {
@@ -222,7 +236,7 @@ func (lb *Lightbox) Refresh() {
 	if err := p.End(); err != nil {
 		return
 	}
-	lb.present()
+	lb.present(openEase)
 }
 
 // ShiftDeleteActive reports whether Shift is held (bypassing 2-click confirm).
@@ -266,14 +280,15 @@ func (lb *Lightbox) syncMonitor(ownerHwnd uintptr) {
 	}
 }
 
-func (lb *Lightbox) present() {
+func (lb *Lightbox) present(openEase float32) {
 	if lb.surf == nil {
 		return
 	}
 	dst := point{lb.mon.L, lb.mon.T}
 	size := struct{ CX, CY int32 }{lb.surf.W, lb.surf.H}
 	src := point{}
-	blend := uint32(0 | 0<<8 | 255<<16 | 1<<24)
+	alpha := uint32(max(1, min(255, int(openEase*255+0.5))))
+	blend := uint32(0 | 0<<8 | alpha<<16 | 1<<24)
 	screen, _, _ := procGetDC.Call(0)
 	procUpdateLayeredWindow.Call(lb.hwnd, screen, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&size)),
 		lb.surf.dc, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha)
@@ -283,7 +298,7 @@ func (lb *Lightbox) present() {
 // layoutLightbox populates c with the fullscreen backdrop, centered image, standard
 // morphing Button controls (prev/next chevrons, delete with "Click again", close),
 // and bottom caption pill. Extracted so layout and animations can be tested headlessly.
-func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, confirmDel bool,
+func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, confirmDel bool, openEase float32,
 	onStep func(int), onDelete func(), onClose func()) {
 	full := RectF{0, 0, w, h}
 	c.Draw(func(cv Canvas) {
@@ -301,6 +316,19 @@ func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, c
 		imgRect = fitAspectRect(bounds, img.W, img.H, 2.0*c.Scale)
 	} else {
 		imgRect = fitAspectRect(bounds, 16, 9, 0)
+	}
+	if openEase < 1 {
+		c.Animating = true
+		c.AnimatingFast = true
+		if openEase < 0 {
+			openEase = 0
+		}
+		zoom := 0.95 + 0.05*openEase
+		cx := (imgRect.L + imgRect.R) / 2
+		cy := (imgRect.T + imgRect.B) / 2
+		hw := imgRect.W() * zoom / 2
+		hh := imgRect.H() * zoom / 2
+		imgRect = RectF{cx - hw, cy - hh, cx + hw, cy + hh}
 	}
 	imgRad := c.Px(8)
 	edge := max(1, c.Px(1))

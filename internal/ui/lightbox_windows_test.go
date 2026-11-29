@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 	anims := &ButtonAnims{}
 	c.Buttons = anims
 	var stepped, deleted, closed int
-	layoutLightbox(c, 1280, 720, img, 1, 3, false,
+	layoutLightbox(c, 1280, 720, img, 1, 3, false, 1,
 		func(d int) { stepped += d },
 		func() { deleted++ },
 		func() { closed++ },
@@ -51,10 +52,26 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 		t.Fatalf("lightbox image aspect ratio = %v, want %v", gotRatio, wantRatio)
 	}
 
+	// Subtle open zoom animation: openEase=0 scales image to 0.95x centered on settled rect.
+	cZoom := ctx("", nil)
+	layoutLightbox(cZoom, 1280, 720, img, 1, 3, false, 0, nil, nil, nil)
+	hImgZoom, _ := cZoom.HitByID("lb:image")
+	if !cZoom.AnimatingFast {
+		t.Fatal("expected AnimatingFast during lightbox open transition")
+	}
+	if math.Abs(float64(hImgZoom.R.W()/hImg.R.W())-0.95) > 0.005 || math.Abs(float64(hImgZoom.R.H()/hImg.R.H())-0.95) > 0.005 {
+		t.Fatalf("openEase=0 image size ratio = (%v, %v), want 0.95", hImgZoom.R.W()/hImg.R.W(), hImgZoom.R.H()/hImg.R.H())
+	}
+	cxSettled, cySettled := (hImg.R.L+hImg.R.R)/2, (hImg.R.T+hImg.R.B)/2
+	cxZoom, cyZoom := (hImgZoom.R.L+hImgZoom.R.R)/2, (hImgZoom.R.T+hImgZoom.R.B)/2
+	if math.Abs(float64(cxSettled-cxZoom)) > 0.1 || math.Abs(float64(cySettled-cyZoom)) > 0.1 {
+		t.Fatalf("zoom center shifted: settled=(%v,%v) zoom=(%v,%v)", cxSettled, cySettled, cxZoom, cyZoom)
+	}
+
 	// Morphing delete button -> "Click again" triggers width spring & icon slide animation.
 	cMorph := NewCtx(1, fakeMetrics{}, time.Now().Add(20*time.Millisecond), "", "", nil)
 	cMorph.Buttons = anims
-	layoutLightbox(cMorph, 1280, 720, img, 0, 1, true, nil, func() {}, func() {})
+	layoutLightbox(cMorph, 1280, 720, img, 0, 1, true, 1, nil, func() {}, func() {})
 	if _, ok := cMorph.HitByID("lb:prev"); ok {
 		t.Fatal("prev chevron should not exist for single image")
 	}
@@ -66,7 +83,7 @@ func TestLightboxLayoutNavigationMorphAndBitmapCacheMismatch(t *testing.T) {
 	}
 	cSettled := NewCtx(1, fakeMetrics{}, cMorph.Now.Add(200*time.Millisecond), "", "", nil)
 	cSettled.Buttons = anims
-	layoutLightbox(cSettled, 1280, 720, img, 0, 1, true, nil, func() {}, func() {})
+	layoutLightbox(cSettled, 1280, 720, img, 0, 1, true, 1, nil, func() {}, func() {})
 	rec := &recorder{}
 	cSettled.Paint(rec)
 	joined := strings.Join(rec.texts, "|")
