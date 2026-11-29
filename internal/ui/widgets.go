@@ -574,7 +574,7 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	case b.Primary:
 		fill, text = col(ColText), col(ColInk)
 	case (b.Danger || b.HoverDanger) && c.Hover == b.ID:
-		fill, text = col(ColLive), col(ColText)
+		fill, text = col(ColLive), col(ColInkOnDark)
 	case b.Danger:
 		text = col(ColLive)
 	case c.Hover == b.ID:

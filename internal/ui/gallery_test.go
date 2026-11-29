@@ -3,7 +3,9 @@ package ui
 import (
 	"image"
 	"image/color"
+	"strings"
 	"testing"
+	"time"
 )
 
 func testGalleryPixels(w, h int, col color.NRGBA) []byte {
@@ -28,17 +30,18 @@ func TestImageGalleryEmptyAndPeekVsDocked(t *testing.T) {
 		{ID: "img-002", Key: "k2", ThumbW: 360, ThumbH: 180, Pixels: func() []byte { return testGalleryPixels(360, 180, color.NRGBA{G: 200, A: 255}) }},
 	}
 
+	// Compact height (~20% shorter) and matching full width in both Peek and Docked modes.
 	cPeek := ctx("", nil)
 	hPeek := (ImageGallery{ID: "gal", Items: items, State: &GalleryState{}, Peek: true}).Layout(cPeek, 0, 200, 600)
-	if hPeek <= 60 {
-		t.Fatalf("peek height = %v", hPeek)
+	if want := float32(galleryThumbH + 2*galleryPadY); hPeek != want {
+		t.Fatalf("peek height = %v, want %v", hPeek, want)
 	}
 	hit, ok := cPeek.HitByID("gal:strip")
 	if !ok {
 		t.Fatal("missing strip hit in peek mode")
 	}
-	if hit.R.L != galleryPeekInset || hit.R.R != 600-galleryPeekInset {
-		t.Fatalf("peek rect horizontal bounds = [%v, %v], want [%d, %d]", hit.R.L, hit.R.R, galleryPeekInset, 600-galleryPeekInset)
+	if hit.R.L != 0 || hit.R.R != 600 {
+		t.Fatalf("peek rect horizontal bounds = [%v, %v], want [0, 600] matching notes card", hit.R.L, hit.R.R)
 	}
 
 	cDock := ctx("", nil)
@@ -46,6 +49,120 @@ func TestImageGalleryEmptyAndPeekVsDocked(t *testing.T) {
 	hitDock, ok := cDock.HitByID("gal:strip")
 	if !ok || hitDock.R.L != 0 || hitDock.R.R != 600 {
 		t.Fatalf("docked rect = %+v ok=%v", hitDock.R, ok)
+	}
+}
+
+type orderTagNode struct {
+	text string
+	h    float32
+}
+
+func (o orderTagNode) Layout(c *Ctx, x, y, w float32) float32 {
+	c.Draw(func(cv Canvas) { cv.Text(o.text, RectF{x, y, x + w, y + o.h}, c.F(fontBody), col(ColText)) })
+	return o.h
+}
+
+func TestPeekStackPaintsBottomBehindTop(t *testing.T) {
+	c := ctx("", nil)
+	h := PeekStack{
+		Top:    orderTagNode{text: "TOP", h: 100},
+		Bottom: orderTagNode{text: "BOTTOM", h: 70},
+	}.Layout(c, 0, 0, 400)
+	if h != 170 {
+		t.Fatalf("PeekStack height = %v, want 170", h)
+	}
+	rec := &recorder{}
+	c.Paint(rec)
+	if strings.Join(rec.texts, "|") != "BOTTOM|TOP" {
+		t.Fatalf("draw order = %v, want [BOTTOM TOP]", rec.texts)
+	}
+}
+
+func TestImageGalleryEdgeFadesHoverDeleteAndShift(t *testing.T) {
+	var items []GalleryItem
+	for i := range 8 {
+		id := string(rune('a' + i))
+		pix := testGalleryPixels(240, 180, color.NRGBA{B: 180, A: 255})
+		items = append(items, GalleryItem{ID: id, Key: id, ThumbW: 240, ThumbH: 180, Pixels: func() []byte { return pix }})
+	}
+	st := &GalleryState{}
+	var deleted []bool
+	g := ImageGallery{
+		ID:       "gal",
+		Items:    items,
+		State:    st,
+		Peek:     true,
+		OnDelete: func(_ int, immediate bool) { deleted = append(deleted, immediate) },
+	}
+
+	// At ScrollX == 0, only right fade appears (no left fade).
+	c0 := ctx("", nil)
+	g.Layout(c0, 0, 0, 300)
+	rec0 := &recorder{}
+	c0.Paint(rec0)
+	b0 := strings.Join(rec0.bitmaps, "|")
+	if strings.Contains(b0, "galfade:L:") || !strings.Contains(b0, "galfade:R:") {
+		t.Fatalf("at ScrollX=0 fades = %q, want right fade only", b0)
+	}
+
+	// Mid-scroll shows both left and right fades.
+	st.ScrollX = 40
+	cMid := ctx("", nil)
+	g.Layout(cMid, 0, 0, 300)
+	recMid := &recorder{}
+	cMid.Paint(recMid)
+	bMid := strings.Join(recMid.bitmaps, "|")
+	if !strings.Contains(bMid, "galfade:L:") || !strings.Contains(bMid, "galfade:R:") {
+		t.Fatalf("mid-scroll fades = %q, want both L and R", bMid)
+	}
+
+	// Before 500ms hover: no delete button yet, schedules RepaintAfter.
+	st.ScrollX = 0
+	cEarly := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
+	cEarly.HoverSince = cEarly.Now.Add(-200 * time.Millisecond)
+	g.Layout(cEarly, 0, 0, 300)
+	if _, ok := cEarly.HitByID("gal:del:a"); ok {
+		t.Fatal("delete button shown before 500ms hover threshold")
+	}
+	if cEarly.nextRepaint <= 0 || cEarly.nextRepaint > 400*time.Millisecond {
+		t.Fatalf("expected ~300ms RepaintAfter, got %v", cEarly.nextRepaint)
+	}
+
+	// At >= 500ms hover: delete button appears; clicking invokes immediate=false.
+	cReady := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
+	cReady.HoverSince = cReady.Now.Add(-550 * time.Millisecond)
+	g.Layout(cReady, 0, 0, 300)
+	dh, ok := cReady.HitByID("gal:del:a")
+	if !ok {
+		t.Fatal("delete button missing after 500ms hover")
+	}
+	dh.OnClick()
+	if len(deleted) != 1 || deleted[0] {
+		t.Fatalf("normal delete immediate flags = %v, want [false]", deleted)
+	}
+
+	// Holding Shift shows delete button immediately (0ms) and passes immediate=true.
+	cShift := NewCtx(1, fakeMetrics{}, time.Now(), "gal:tile:a", "", nil)
+	cShift.HoverSince = cShift.Now
+	cShift.Shift = true
+	g.Layout(cShift, 0, 0, 300)
+	dhShift, ok := cShift.HitByID("gal:del:a")
+	if !ok {
+		t.Fatal("Shift+hover should show delete button immediately at 0ms")
+	}
+	dhShift.OnClick()
+	if len(deleted) != 2 || !deleted[1] {
+		t.Fatalf("Shift delete immediate flags = %v, want [false true]", deleted)
+	}
+
+	// ConfirmID renders "Click again" label.
+	g.ConfirmID = "a"
+	cConf := ctx("", nil)
+	g.Layout(cConf, 0, 0, 300)
+	recConf := &recorder{}
+	cConf.Paint(recConf)
+	if !strings.Contains(strings.Join(recConf.texts, "|"), "Click again") {
+		t.Fatalf("confirm texts = %v, missing 'Click again'", recConf.texts)
 	}
 }
 

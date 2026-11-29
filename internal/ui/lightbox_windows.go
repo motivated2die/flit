@@ -15,8 +15,8 @@ type LightboxImage struct {
 }
 
 // Lightbox is a reusable fullscreen, topmost layered popup window that displays
-// screenshots over a dimmed scrim with chevron buttons, keyboard navigation,
-// and two-click delete confirmation.
+// screenshots over a dimmed scrim with standard morphing chevron, delete, and
+// close buttons plus keyboard navigation.
 type Lightbox struct {
 	hwnd      uintptr
 	ownerHwnd uintptr
@@ -28,6 +28,8 @@ type Lightbox struct {
 
 	hover, pressed string
 	last           *Ctx
+	buttons        ButtonAnims
+	animating      bool
 	confirmDel     bool
 	confirmAt      time.Time
 
@@ -37,17 +39,17 @@ type Lightbox struct {
 	OnClose  func()
 }
 
-const lightboxClass = "flit.Lightbox"
+const (
+	lightboxClass            = "flit.Lightbox"
+	lightboxDeleteConfirmAge = 5 * time.Second
+	timerLightboxAnim        = 10
+	timerLightboxConfirm     = 11
+)
 
 var (
 	lightboxByHwnd    = map[uintptr]*Lightbox{}
 	lightboxClassDone bool
 	procMonitorFromHw = user32.NewProc("MonitorFromWindow")
-)
-
-const (
-	lightboxDeleteConfirmAge = 4 * time.Second
-	swShowActivated          = 5
 )
 
 // NewLightbox creates a hidden fullscreen lightbox popup window.
@@ -94,6 +96,7 @@ func (lb *Lightbox) Open(ownerHwnd uintptr) {
 	lb.ownerHwnd = ownerHwnd
 	lb.hover, lb.pressed = "", ""
 	lb.confirmDel = false
+	lb.buttons = ButtonAnims{}
 	lb.syncMonitor(ownerHwnd)
 	lb.Refresh()
 	procSetWindowPos.Call(lb.hwnd, hwndTopmost, uintptr(lb.mon.L), uintptr(lb.mon.T),
@@ -106,8 +109,10 @@ func (lb *Lightbox) Close() {
 	if lb == nil || lb.hwnd == 0 {
 		return
 	}
+	lb.stopTimers()
 	lb.confirmDel = false
 	lb.hover, lb.pressed = "", ""
+	lb.buttons = ButtonAnims{}
 	if lb.Visible() {
 		procShowWindow.Call(lb.hwnd, swHide)
 		if lb.ownerHwnd != 0 {
@@ -133,6 +138,17 @@ func (lb *Lightbox) Destroy() {
 	}
 }
 
+func (lb *Lightbox) stopTimers() {
+	if lb.hwnd == 0 {
+		return
+	}
+	if lb.animating {
+		lb.animating = false
+		procKillTimer.Call(lb.hwnd, timerLightboxAnim)
+	}
+	procKillTimer.Call(lb.hwnd, timerLightboxConfirm)
+}
+
 // Refresh re-renders the lightbox and updates the layered window immediately.
 func (lb *Lightbox) Refresh() {
 	if lb == nil || lb.surf == nil {
@@ -147,11 +163,13 @@ func (lb *Lightbox) Refresh() {
 		lb.Close()
 		return
 	}
-	if lb.confirmDel && time.Since(lb.confirmAt) > lightboxDeleteConfirmAge {
+	if lb.confirmDel && time.Since(lb.confirmAt) >= lightboxDeleteConfirmAge {
 		lb.confirmDel = false
 	}
 
 	c := NewCtx(lb.scale, lb.metrics, time.Now(), lb.hover, lb.pressed, nil)
+	c.Buttons = &lb.buttons
+	c.Shift = keyDown(vkShift)
 	layoutLightbox(c, float32(lb.surf.W), float32(lb.surf.H), img, idx, total, lb.confirmDel,
 		func(d int) {
 			lb.confirmDel = false
@@ -160,16 +178,19 @@ func (lb *Lightbox) Refresh() {
 			}
 		},
 		func() {
-			if !lb.confirmDel {
-				lb.confirmDel = true
-				lb.confirmAt = time.Now()
-				lb.Refresh()
+			if lb.ShiftDeleteActive() || lb.confirmDel {
+				lb.confirmDel = false
+				if lb.OnDelete != nil {
+					lb.OnDelete()
+				}
 				return
 			}
-			lb.confirmDel = false
-			if lb.OnDelete != nil {
-				lb.OnDelete()
+			lb.confirmDel = true
+			lb.confirmAt = time.Now()
+			if lb.hwnd != 0 {
+				procSetTimer.Call(lb.hwnd, timerLightboxConfirm, uintptr(lightboxDeleteConfirmAge/time.Millisecond), 0)
 			}
+			lb.Refresh()
 		},
 		func() {
 			lb.Close()
@@ -178,7 +199,20 @@ func (lb *Lightbox) Refresh() {
 			}
 		},
 	)
+	lb.buttons.prune()
 	lb.last = c
+
+	wantAnim := c.Animating || c.AnimatingFast
+	if wantAnim && !lb.animating {
+		lb.animating = true
+		procSetTimer.Call(lb.hwnd, timerLightboxAnim, 16, 0)
+	} else if !wantAnim && lb.animating {
+		lb.animating = false
+		procKillTimer.Call(lb.hwnd, timerLightboxAnim)
+	}
+	if !lb.confirmDel && lb.hwnd != 0 {
+		procKillTimer.Call(lb.hwnd, timerLightboxConfirm)
+	}
 
 	p, err := BeginWith(lb.surf, ColorF{0, 0, 0, 0})
 	if err != nil {
@@ -190,6 +224,9 @@ func (lb *Lightbox) Refresh() {
 	}
 	lb.present()
 }
+
+// ShiftDeleteActive reports whether Shift is held (bypassing 2-click confirm).
+func (lb *Lightbox) ShiftDeleteActive() bool { return keyDown(vkShift) }
 
 func (lb *Lightbox) syncMonitor(ownerHwnd uintptr) {
 	var mon uintptr
@@ -243,9 +280,9 @@ func (lb *Lightbox) present() {
 	procReleaseDC.Call(0, screen)
 }
 
-// layoutLightbox populates c with the fullscreen backdrop, centered image, chevrons,
-// top-right delete/close actions, and bottom caption pill. Extracted so layout and hit
-// geometry can be verified headlessly in unit tests.
+// layoutLightbox populates c with the fullscreen backdrop, centered image, standard
+// morphing Button controls (prev/next chevrons, delete with "Click again", close),
+// and bottom caption pill. Extracted so layout and animations can be tested headlessly.
 func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, confirmDel bool,
 	onStep func(int), onDelete func(), onClose func()) {
 	full := RectF{0, 0, w, h}
@@ -281,89 +318,61 @@ func layoutLightbox(c *Ctx, w, h float32, img LightboxImage, index, total int, c
 	// Absorb clicks directly on the image so clicking it doesn't dismiss the lightbox.
 	c.Click("lb:image", imgRect, func() {})
 
-	btnSize := c.Px(44)
 	btnMargin := c.Px(22)
 	if total > 1 {
-		drawCircleNav := func(id, glyph string, r RectF, enabled bool, step int) {
-			hover := enabled && c.Hover == id
-			press := enabled && c.Pressed == id
-			bg := ColorF{0.15, 0.15, 0.17, 0.82}
-			ic := RGBA(ColInkOnDark, 0.92)
-			if !enabled {
-				bg = ColorF{0.10, 0.10, 0.12, 0.45}
-				ic = RGBA(ColInkOnDark, 0.28)
-			} else if press {
-				bg = ColorF{0.28, 0.28, 0.32, 0.94}
-			} else if hover {
-				bg = ColorF{0.23, 0.23, 0.26, 0.92}
-			}
-			c.Draw(func(cv Canvas) {
-				cv.Circle((r.L+r.R)/2, (r.T+r.B)/2, r.W()/2, RGBA(ColInkOnDark, 0.14))
-				cv.Circle((r.L+r.R)/2, (r.T+r.B)/2, r.W()/2-edge, bg)
-				DrawIcon(cv, glyph, r, c.Px(22), ic)
-			})
-			if enabled && onStep != nil {
-				c.Click(id, r, func() { onStep(step) })
-			}
+		prevBtn := Button{
+			ID:       "lb:prev",
+			MorphKey: "lb:prev",
+			Glyph:    GlyphChevronLeft,
+			Large:    true,
+			Disabled: index <= 0 || onStep == nil,
+			OnClick:  func() { onStep(-1) },
 		}
-		cy := h / 2
-		prevR := RectF{btnMargin, cy - btnSize/2, btnMargin + btnSize, cy + btnSize/2}
-		nextR := RectF{w - btnMargin - btnSize, cy - btnSize/2, w - btnMargin, cy + btnSize/2}
-		drawCircleNav("lb:prev", GlyphChevronLeft, prevR, index > 0, -1)
-		drawCircleNav("lb:next", GlyphChevron, nextR, index < total-1, +1)
+		pw := prevBtn.Width(c)
+		prevBtn.Layout(c, btnMargin, h/2-pw/2, pw)
+
+		nextBtn := Button{
+			ID:       "lb:next",
+			MorphKey: "lb:next",
+			Glyph:    GlyphChevron,
+			Large:    true,
+			Disabled: index >= total-1 || onStep == nil,
+			OnClick:  func() { onStep(+1) },
+		}
+		nw := nextBtn.Width(c)
+		nextBtn.Layout(c, w-btnMargin-nw, h/2-nw/2, nw)
 	}
 
-	// Top-right close and 2-click delete controls.
-	topBtnH := c.Px(38)
+	// Top-right standard close and 2-click morphing delete buttons.
 	topY := c.Px(20)
 	rightX := w - c.Px(22)
 
-	closeR := RectF{rightX - topBtnH, topY, rightX, topY + topBtnH}
-	rightX = closeR.L - c.Px(10)
-	closeBg := ColorF{0.15, 0.15, 0.17, 0.82}
-	if c.Pressed == "lb:close" {
-		closeBg = ColorF{0.28, 0.28, 0.32, 0.94}
-	} else if c.Hover == "lb:close" {
-		closeBg = ColorF{0.23, 0.23, 0.26, 0.92}
+	closeBtn := Button{
+		ID:       "lb:close",
+		MorphKey: "lb:close",
+		Glyph:    glyphClose,
+		OnClick:  onClose,
 	}
-	c.Draw(func(cv Canvas) {
-		cv.Circle((closeR.L+closeR.R)/2, (closeR.T+closeR.B)/2, topBtnH/2, RGBA(ColInkOnDark, 0.14))
-		cv.Circle((closeR.L+closeR.R)/2, (closeR.T+closeR.B)/2, topBtnH/2-edge, closeBg)
-		DrawIcon(cv, glyphClose, closeR, c.Px(18), RGBA(ColInkOnDark, 0.92))
-	})
-	if onClose != nil {
-		c.Click("lb:close", closeR, onClose)
-	}
+	cw := closeBtn.Width(c)
+	closeBtn.Layout(c, rightX-cw, topY, cw)
+	rightX -= cw + c.Px(10)
 
 	if onDelete != nil {
-		delW := topBtnH
-		delFont := c.F(fontBodySemi)
-		delText := "Delete?"
-		if confirmDel {
-			delW = c.M.TextWidth(delText, delFont) + c.Px(46)
+		delBtn := Button{
+			ID:          "lb:delete",
+			MorphKey:    "lb:delete",
+			Glyph:       GlyphDelete,
+			HoverDanger: !c.Shift,
+			Danger:      c.Shift || confirmDel,
+			OnClick:     onDelete,
 		}
-		delR := RectF{rightX - delW, topY, rightX, topY + topBtnH}
-		delBg := ColorF{0.15, 0.15, 0.17, 0.82}
-		delBorder := RGBA(ColInkOnDark, 0.14)
-		delFg := RGBA(ColInkOnDark, 0.9)
-		if confirmDel {
-			delBg = col(ColLive)
-			delBorder = col(ColLive)
-			delFg = col(ColInkOnDark)
-		} else if c.Hover == "lb:delete" {
-			delBg = ColorF{0.45, 0.14, 0.14, 0.9}
-			delBorder = RGBA(ColLive, 0.65)
+		if confirmDel && !c.Shift {
+			delBtn.Label = "Click again"
+			delBtn.HoverDanger = false
+			delBtn.Danger = true
 		}
-		c.Draw(func(cv Canvas) {
-			cv.RoundRect(delR, topBtnH/2, delBorder)
-			cv.RoundRect(delR.Inset(edge), (topBtnH-2*edge)/2, delBg)
-			iconBox := RectF{delR.L, delR.T, delR.L + topBtnH, delR.B}
-			DrawIcon(cv, GlyphDelete, iconBox, c.Px(17), delFg)
-			if confirmDel {
-				cv.Text(delText, RectF{delR.L + topBtnH - c.Px(4), delR.T, delR.R - c.Px(12), delR.B}, delFont, delFg)
-			}
-		})
-		c.Click("lb:delete", delR, onDelete)
+		dw := delBtn.Width(c)
+		delBtn.Layout(c, rightX-dw, topY, dw)
 	}
 
 	// Bottom caption pill.
@@ -387,6 +396,24 @@ func lightboxProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 		return defWindowProc(hwnd, m, wp, lp)
 	}
 	switch m {
+	case wmTimer:
+		switch wp {
+		case timerLightboxAnim:
+			if lb.Visible() {
+				lb.Refresh()
+			} else {
+				lb.stopTimers()
+			}
+		case timerLightboxConfirm:
+			procKillTimer.Call(hwnd, timerLightboxConfirm)
+			if lb.confirmDel {
+				lb.confirmDel = false
+				if lb.Visible() {
+					lb.Refresh()
+				}
+			}
+		}
+		return 0
 	case wmMouseMove:
 		id := ""
 		if lb.last != nil {
@@ -442,8 +469,18 @@ func lightboxProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 	case wmCaptureChange:
 		lb.pressed = ""
 		return 0
+	case wmKeyUp:
+		if wp == vkShift && lb.hover != "" {
+			lb.Refresh()
+			return 0
+		}
 	case wmKeyDown:
 		switch wp {
+		case vkShift:
+			if lb.hover != "" {
+				lb.Refresh()
+			}
+			return 0
 		case vkEscape:
 			lb.Close()
 			if lb.OnClose != nil {

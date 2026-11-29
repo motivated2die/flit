@@ -360,7 +360,7 @@ func (a *App) notesSection(s *session.Session, caption bool) []ui.Node {
 		OnPasteImage: func(img image.Image, files []string) { a.ingestImages(s, img, files) }}}}
 	var notesNode ui.Node = card
 	if gallery := a.notesGalleryNode(s, true); gallery != nil {
-		notesNode = ui.VStack{Gap: 0, Items: []ui.Node{card, gallery}}
+		notesNode = ui.PeekStack{Top: card, Bottom: gallery}
 	}
 	if !caption {
 		return []ui.Node{notesNode}

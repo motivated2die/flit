@@ -1,13 +1,54 @@
 package ui
 
 import (
+	"fmt"
+	"image/color"
 	"math"
+	"slices"
+	"time"
 )
+
+// PeekStack lays out Top and Bottom stacked vertically with zero gap while
+// painting Bottom's draw ops underneath Top's so Top's rounded bottom corners
+// frame cleanly over a peeking footer card (used by the Notes card + gallery).
+type PeekStack struct {
+	Top, Bottom Node
+}
+
+func (p PeekStack) Layout(c *Ctx, x, y, w float32) float32 {
+	if p.Top == nil && p.Bottom == nil {
+		return 0
+	}
+	if p.Bottom == nil {
+		return p.Top.Layout(c, x, y, w)
+	}
+	if p.Top == nil {
+		return p.Bottom.Layout(c, x, y, w)
+	}
+
+	topStart := len(c.ops)
+	topH := p.Top.Layout(c, x, y, w)
+	botStart := len(c.ops)
+	botH := p.Bottom.Layout(c, x, y+topH, w)
+	botEnd := len(c.ops)
+
+	if botH <= 0 || botEnd == botStart || botStart == topStart {
+		return topH + botH
+	}
+
+	// Paint Bottom behind Top while keeping hit registration order intact
+	// (Bottom sits strictly below Top in Y, with Peek overlap purely visual).
+	topLen := botStart - topStart
+	botOps := slices.Clone(c.ops[botStart:botEnd])
+	copy(c.ops[topStart+len(botOps):botEnd], c.ops[topStart:topStart+topLen])
+	copy(c.ops[topStart:topStart+len(botOps)], botOps)
+	return topH + botH
+}
 
 // GalleryItem is one thumbnail shown chronologically inside ImageGallery.
 type GalleryItem struct {
 	ID        string
-	Key       string        // bitmap cache key (should include ID)
+	Key       string        // bitmap cache key (should include timestamp and pixel dims)
 	ThumbW    int           // decoded thumbnail pixel width (or stored ThumbW)
 	ThumbH    int           // decoded thumbnail pixel height (or stored ThumbH)
 	Pixels    func() []byte // premultiplied BGRA bytes (nil while loading)
@@ -28,23 +69,27 @@ type GalleryState struct {
 }
 
 // ImageGallery is a compact horizontal thumbnail strip with click-and-drag
-// scrolling (no scrollbar) and click-to-open fullscreen preview.
+// scrolling (no scrollbar), edge scroll gradients, hover quick-delete buttons,
+// and click-to-open fullscreen preview.
 type ImageGallery struct {
-	ID     string
-	Items  []GalleryItem
-	State  *GalleryState
-	Peek   bool // true: inset peeking card under Notes card; false: full-width recessed strip
-	OnOpen func(index int)
+	ID        string
+	Items     []GalleryItem
+	State     *GalleryState
+	Peek      bool   // true: two-layer peeking card under Notes card; false: docked FloatWindow footer
+	ConfirmID string // item ID currently showing "Click again" confirmation
+	OnOpen    func(index int)
+	OnDelete  func(index int, immediate bool)
 }
 
 const (
-	galleryThumbH    = 68
-	galleryThumbMinW = 48
-	galleryThumbMaxW = 148
+	galleryThumbH    = 54 // ~20% shorter than 68px for compact horizontal strip
+	galleryThumbMinW = 40
+	galleryThumbMaxW = 120
 	galleryGap       = 8
-	galleryPadY      = 10
-	galleryPadX      = 12
-	galleryPeekInset = 10
+	galleryPadY      = 8
+	galleryPadX      = 10
+	galleryFadeW     = 34
+	galleryHoverDel  = 500 * time.Millisecond
 )
 
 func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
@@ -64,15 +109,7 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	padX := c.Px(galleryPadX)
 	h := thumbH + 2*padY
 
-	cardL, cardR := x, x+w
-	if g.Peek {
-		inset := c.Px(galleryPeekInset)
-		if cardR-cardL > 2*(inset+padX) {
-			cardL += inset
-			cardR -= inset
-		}
-	}
-	cardR = max(cardL, cardR)
+	cardL, cardR := x, max(x, x+w)
 	cardRect := RectF{cardL, y, cardR, y + h}
 	if !c.Visible(cardRect) {
 		return h
@@ -94,7 +131,7 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 
 	trackL := cardL + padX
-	trackR := cardR - padX
+	trackR := max(trackL, cardR-padX)
 	availW := max(0, trackR-trackL)
 	maxScroll := max(0, contentW-availW)
 
@@ -123,59 +160,55 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	st.ScrollX = max(0, min(maxScroll, st.ScrollX))
 
-	// Paint peek card or docked bottom strip background.
+	// Draw peeking card background (extending upward behind the Notes card) or docked strip.
+	cardRad := c.Px(10)
+	edge := max(1, c.Px(1))
 	peekTop := y
 	if g.Peek {
 		peekTop = y - c.Px(12)
 	}
-	cardRad := c.Px(10)
-	edge := max(1, c.Px(1))
-	clipRect := cardRect
-	if len(c.clips) > 0 {
-		clipRect = cardRect.Intersect(c.clips[len(c.clips)-1])
-	}
-
+	bgClip := RectF{cardL, peekTop, cardR, y + h}
 	c.Draw(func(cv Canvas) {
-		cv.PushClip(cardRect)
+		cv.PushClip(bgClip)
 		if g.Peek {
 			outer := RectF{cardL, peekTop, cardR, y + h}
 			cv.RoundRect(outer, cardRad, col(ColEdge))
 			cv.RoundRect(outer.Inset(edge), max(1, cardRad-edge), col(ColSidebar))
-			cv.RoundRect(RectF{cardL + edge, y, cardR - edge, y + edge}, 0, RGBA(ColDivider, 0.7))
 		} else {
 			cv.RoundRect(cardRect, 0, col(ColSidebar))
-			cv.RoundRect(RectF{cardL, y, cardR, y + edge}, 0, col(ColDivider))
 		}
 		cv.PopClip()
 	})
 
-	hovered := c.Hover == g.ID+":strip" && !st.Dragging
-	tileRects := make([]RectF, len(g.Items))
 	tileTop := y + padY
 	tileRad := c.Px(6)
-	tileInnerRad := max(1, tileRad-edge)
+	tileRects := make([]RectF, len(g.Items))
+	visRects := make([]RectF, len(g.Items))
+	trackClip := RectF{trackL, tileTop - edge, trackR, tileTop + thumbH + edge}
+
 	cx := trackL - st.ScrollX
-	var hoverX, hoverY float32
-	hasHover := hovered && hoverPosAvailable(c)
-	_ = hasHover
-	_ = hoverX
-	_ = hoverY
+	for i := range g.Items {
+		tw := tileWidths[i]
+		tr := RectF{cx, tileTop, cx + tw, tileTop + thumbH}
+		tileRects[i] = tr
+		vr := tr.Intersect(trackClip)
+		if vr.W() > 0 && vr.H() > 0 {
+			visRects[i] = vr
+		}
+		cx += tw + gap
+	}
 
 	c.Draw(func(cv Canvas) {
-		cv.PushClip(RectF{trackL, tileTop - edge, trackR, tileTop + thumbH + edge})
-		px := trackL - st.ScrollX
+		cv.PushClip(trackClip)
 		for i, it := range g.Items {
-			tw := tileWidths[i]
-			tr := RectF{px, tileTop, px + tw, tileTop + thumbH}
-			tileRects[i] = tr
-			px += tw + gap
+			tr := tileRects[i]
 			if tr.R < trackL || tr.L > trackR {
 				continue
 			}
 
 			cv.RoundRect(tr, tileRad, col(ColEdge))
 			inner := tr.Inset(edge)
-			cv.RoundRect(inner, tileRad-edge, col(ColControl))
+			cv.RoundRect(inner, max(1, tileRad-edge), col(ColControl))
 
 			if it.Pixels != nil && it.ThumbW > 0 && it.ThumbH > 0 {
 				if pix := it.Pixels(); len(pix) >= 4*it.ThumbW*it.ThumbH {
@@ -186,50 +219,57 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 				}
 			}
 
-			if hovered {
-				// Subtle top rim hint when pointer rests on the strip.
-				cv.RoundRect(RectF{inner.L, inner.T, inner.R, inner.T + edge}, tileInnerRad, RGBA(ColText, 0.14))
-			}
-
 			if it.Timestamp != "" {
-				tsFont := c.F(Font{Family: uiFont, Size: 9.5, Weight: 600, Center: true})
-				tsW := c.M.TextWidth(it.Timestamp, tsFont) + c.Px(10)
-				tsH := c.Px(16)
-				padB := c.Px(4)
+				tsFont := c.F(Font{Family: uiFont, Size: 9, Weight: 600, Center: true})
+				tsW := c.M.TextWidth(it.Timestamp, tsFont) + c.Px(8)
+				tsH := c.Px(14)
+				padB := c.Px(3)
 				if tsW+2*padB <= inner.W() {
 					pill := RectF{inner.L + padB, inner.B - padB - tsH, inner.L + padB + tsW, inner.B - padB}
-					cv.RoundRect(pill, c.Px(4), RGBA(ColInkOnLight, 0.76))
+					cv.RoundRect(pill, c.Px(3.5), RGBA(ColInkOnLight, 0.76))
 					cv.Text(it.Timestamp, pill, tsFont, col(ColInkOnDark))
 				}
+			}
+		}
+
+		// Edge fades hint at additional thumbnails beyond the left/right scroll boundaries.
+		fw := int(min(c.Px(galleryFadeW), availW/3))
+		fh := int(trackClip.H())
+		if fw > 2 && fh > 0 {
+			solid := ColSidebar
+			if st.ScrollX > 1 {
+				keyL := fmt.Sprintf("galfade:L:%d:%d:%v", fw, fh, solid)
+				cv.Bitmap(keyL, trackL, trackClip.T, fw, fh, 1, func() []byte {
+					return horizFadePixels(fw, fh, solid, true, 0.96)
+				})
+			}
+			if maxScroll-st.ScrollX > 1 {
+				keyR := fmt.Sprintf("galfade:R:%d:%d:%v", fw, fh, solid)
+				cv.Bitmap(keyR, trackR-float32(fw), trackClip.T, fw, fh, 1, func() []byte {
+					return horizFadePixels(fw, fh, solid, false, 0.96)
+				})
 			}
 		}
 		cv.PopClip()
 	})
 
-	// Precompute tile rects for hit resolution even when offscreen-scrolled or before Draw runs.
-	cx = trackL - st.ScrollX
-	for i := range g.Items {
-		tw := tileWidths[i]
-		tileRects[i] = RectF{cx, tileTop, cx + tw, tileTop + thumbH}
-		cx += tw + gap
+	clipRect := cardRect
+	if len(c.clips) > 0 {
+		clipRect = cardRect.Intersect(c.clips[len(c.clips)-1])
 	}
 
-	dragRect := RectF{cardL, y, cardR, y + h}
-	if clipRect.W() > 0 && clipRect.H() > 0 {
-		dragRect = dragRect.Intersect(clipRect)
-	}
-	if dragRect.W() > 0 && dragRect.H() > 0 {
+	makeDragHandler := func() func(px, py float32, done bool) {
 		scrollID := g.ID + ":scroll"
 		onOpen := g.OnOpen
 		thresh := 4 * c.Scale
-		c.Drag(g.ID+":strip", dragRect, func(px, py float32, done bool) {
+		return func(px, py float32, done bool) {
 			if done {
 				wasDrag := st.DragMoved
 				st.Dragging = false
 				st.DragMoved = false
 				if !wasDrag && onOpen != nil {
-					for i, tr := range tileRects {
-						if tr.Contains(px, py) {
+					for i, tr := range visRects {
+						if tr.W() > 0 && tr.Contains(px, py) {
 							onOpen(i)
 							return
 						}
@@ -256,12 +296,113 @@ func (g ImageGallery) Layout(c *Ctx, x, y, w float32) float32 {
 					c.SetScroll(scrollID, next)
 				}
 			}
-		})
+		}
 	}
+	dragHandler := makeDragHandler()
+
+	// Register outer strip drag area, then per-tile drag areas so each visible
+	// thumbnail tracks its own hover timer cleanly for quick deletion.
+	stripRect := cardRect.Intersect(clipRect)
+	if stripRect.W() > 0 && stripRect.H() > 0 {
+		c.Drag(g.ID+":strip", stripRect, dragHandler)
+	}
+	for i, it := range g.Items {
+		vr := visRects[i]
+		if vr.W() <= 0 || vr.H() <= 0 {
+			continue
+		}
+		vr = vr.Intersect(clipRect)
+		if vr.W() > 0 && vr.H() > 0 {
+			c.Drag(g.ID+":tile:"+it.ID, vr, dragHandler)
+		}
+	}
+
+	// Render top-right quick-delete Button (500ms hover delay, or instant when Shift held).
+	if !st.Dragging && g.OnDelete != nil {
+		c.PushClip(cardRect)
+		for i, it := range g.Items {
+			vr := visRects[i]
+			if vr.W() <= 0 || vr.H() <= 0 {
+				continue
+			}
+			tileID := g.ID + ":tile:" + it.ID
+			delID := g.ID + ":del:" + it.ID
+			confirming := g.ConfirmID == it.ID
+
+			showDel := confirming || c.Hover == delID || (c.Hover == tileID && c.Shift)
+			if !showDel && c.Hover == tileID {
+				var elapsed time.Duration
+				if !c.HoverSince.IsZero() {
+					elapsed = c.Now.Sub(c.HoverSince)
+				}
+				if elapsed >= galleryHoverDel {
+					showDel = true
+				} else {
+					c.RepaintAfter(galleryHoverDel - elapsed)
+				}
+			}
+			if !showDel {
+				continue
+			}
+
+			idx := i
+			onDel := g.OnDelete
+			immediate := c.Shift
+			btn := Button{
+				ID:          delID,
+				MorphKey:    delID,
+				Glyph:       GlyphDelete,
+				Small:       true,
+				HoverDanger: !immediate,
+				Danger:      immediate || confirming,
+				OnClick: func() {
+					onDel(idx, immediate)
+				},
+			}
+			if confirming && !immediate {
+				btn.Label = "Click again"
+				btn.HoverDanger = false
+				btn.Danger = true
+			}
+			bw := btn.Width(c)
+			bx := max(trackL, min(trackR-bw, vr.R-c.Px(4)-bw))
+			by := vr.T + c.Px(4)
+			btn.Layout(c, bx, by, bw)
+		}
+		c.PopClip()
+	}
+
 	return h
 }
 
-func hoverPosAvailable(c *Ctx) bool { return false }
+// horizFadePixels renders an edge gradient fading from solid edge (left when fromLeft,
+// right when !fromLeft) smoothly to transparent, dithered like glowPixels/fadePixels.
+func horizFadePixels(w, h int, k color.RGBA, fromLeft bool, opacity float64) []byte {
+	pix := make([]byte, 4*w*h)
+	for x := range w {
+		u := (float64(x) + 0.5) / float64(w) // 0 at left edge, 1 at right edge
+		var t float64
+		if fromLeft {
+			t = 1 - u
+		} else {
+			t = u
+		}
+		a := opacity * t * t * (3 - 2*t)
+		for y := range h {
+			alpha := math.Round(a*255 + dither(x, y) - 0.5)
+			if alpha <= 0 {
+				continue
+			}
+			alpha = min(255, alpha)
+			i := 4 * (y*w + x)
+			pix[i] = uint8(math.Round(float64(k.B) * alpha / 255))
+			pix[i+1] = uint8(math.Round(float64(k.G) * alpha / 255))
+			pix[i+2] = uint8(math.Round(float64(k.R) * alpha / 255))
+			pix[i+3] = uint8(alpha)
+		}
+	}
+	return pix
+}
 
 func coverFitRect(dst RectF, srcW, srcH int) RectF {
 	if srcW <= 0 || srcH <= 0 || dst.W() <= 0 || dst.H() <= 0 {

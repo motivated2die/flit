@@ -147,12 +147,13 @@ func (f *FloatWindow) RefreshTheme() {
 }
 
 func (f *FloatWindow) layoutContent(c *Ctx, w, h float32) {
-	c.Draw(func(cv Canvas) { cv.RoundRect(RectF{0, 0, w, h}, 0, col(ColCard)) })
 	if f.Build == nil {
+		c.Draw(func(cv Canvas) { cv.RoundRect(RectF{0, 0, w, h}, 0, col(ColCard)) })
 		return
 	}
 	node := f.Build()
 	if node == nil {
+		c.Draw(func(cv Canvas) { cv.RoundRect(RectF{0, 0, w, h}, 0, col(ColCard)) })
 		return
 	}
 	var footer Node
@@ -171,7 +172,24 @@ func (f *FloatWindow) layoutContent(c *Ctx, w, h float32) {
 	pad := c.Px(floatPad)
 	off := c.Scroll[floatScrollID]
 	view := RectF{0, 0, w, bodyH}
+
+	if footer != nil {
+		c.Draw(func(cv Canvas) {
+			cv.RoundRect(RectF{0, 0, w, h}, 0, col(ColSidebar))
+		})
+	}
 	c.PushClip(view)
+	if footer != nil {
+		rad := c.Px(10)
+		edge := max(1, c.Px(1))
+		c.Draw(func(cv Canvas) {
+			outer := RectF{0, -rad, w, bodyH}
+			cv.RoundRect(outer, rad, col(ColEdge))
+			cv.RoundRect(RectF{edge, -rad, w - edge, bodyH - edge}, max(1, rad-edge), col(ColCard))
+		})
+	} else {
+		c.Draw(func(cv Canvas) { cv.RoundRect(RectF{0, 0, w, h}, 0, col(ColCard)) })
+	}
 	ph := node.Layout(c, pad, pad-off, w-2*pad)
 	c.PopClip()
 

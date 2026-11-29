@@ -123,6 +123,11 @@ func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
 		return nil
 	}
 	items := make([]ui.GalleryItem, len(gc.images))
+	id := s.Meta.ID
+	var confirmID string
+	if strings.HasPrefix(a.confirm, "galdel:"+id+":") && time.Since(a.confirmAt) < 5*time.Second {
+		confirmID = strings.TrimPrefix(a.confirm, "galdel:"+id+":")
+	}
 	for i, img := range gc.images {
 		tw, th := img.ThumbW, img.ThumbH
 		var pix []byte
@@ -133,7 +138,7 @@ func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
 		if img.HasTime {
 			ts = ui.Clock(img.MeetingAt)
 		}
-		key := "thumb:" + s.Meta.ID + ":" + img.ID
+		key := fmt.Sprintf("thumb:%s:%s:%d:%dx%d", id, img.ID, img.AddedAt.UnixNano(), tw, th)
 		pixCopy := pix
 		items[i] = ui.GalleryItem{
 			ID:        img.ID,
@@ -144,7 +149,6 @@ func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
 			Timestamp: ts,
 		}
 	}
-	id := s.Meta.ID
 	var owner uintptr
 	if peek && a.win != nil {
 		owner = a.win.Hwnd()
@@ -152,12 +156,30 @@ func (a *App) notesGalleryNode(s *session.Session, peek bool) ui.Node {
 		owner = a.notesFloat.Hwnd()
 	}
 	return ui.ImageGallery{
-		ID:    "gallery:" + id,
-		Items: items,
-		State: gc.state,
-		Peek:  peek,
+		ID:        "gallery:" + id,
+		Items:     items,
+		State:     gc.state,
+		Peek:      peek,
+		ConfirmID: confirmID,
 		OnOpen: func(idx int) {
 			a.openLightbox(id, idx, owner)
+		},
+		OnDelete: func(idx int, immediate bool) {
+			if idx < 0 || idx >= len(gc.images) {
+				return
+			}
+			imgID := gc.images[idx].ID
+			key := "galdel:" + id + ":" + imgID
+			if immediate || (a.confirm == key && time.Since(a.confirmAt) < 5*time.Second) {
+				a.confirm = ""
+				a.deleteGalleryImage(id, imgID)
+				return
+			}
+			a.confirm, a.confirmAt = key, time.Now()
+			a.invalidate()
+			if a.tray != nil {
+				time.AfterFunc(5*time.Second, func() { a.tray.Post(a.invalidate) })
+			}
 		},
 	}
 }
@@ -347,7 +369,7 @@ func (a *App) lightboxView() (img ui.LightboxImage, index, total int, ok bool) {
 	}
 	idx := max(0, min(len(gc.images)-1, a.lbIndex))
 	meta := gc.images[idx]
-	fullKey := "full:" + a.lbSessID + ":" + meta.ID
+	fullKey := lightboxFullKey(a.lbSessID, meta, a.lbFullW, a.lbFullH)
 
 	caption := fmt.Sprintf("%d / %d", idx+1, len(gc.images))
 	if meta.HasTime {
@@ -370,7 +392,7 @@ func (a *App) lightboxView() (img ui.LightboxImage, index, total int, ok bool) {
 	if ct := gc.thumbs[meta.ID]; ct != nil && len(ct.pix) > 0 {
 		pix := ct.pix
 		return ui.LightboxImage{
-			Key:     "thumb:" + a.lbSessID + ":" + meta.ID,
+			Key:     fmt.Sprintf("thumb:%s:%s:%d:%dx%d", a.lbSessID, meta.ID, meta.AddedAt.UnixNano(), ct.w, ct.h),
 			W:       ct.w,
 			H:       ct.h,
 			Pixels:  func() []byte { return pix },
@@ -379,6 +401,10 @@ func (a *App) lightboxView() (img ui.LightboxImage, index, total int, ok bool) {
 	}
 
 	return ui.LightboxImage{Caption: caption}, idx, len(gc.images), true
+}
+
+func lightboxFullKey(sessID string, meta session.NoteImage, w, h int) string {
+	return fmt.Sprintf("full:%s:%s:%d:%dx%d", sessID, meta.ID, meta.AddedAt.UnixNano(), w, h)
 }
 
 func (a *App) stepLightbox(delta int) {
@@ -405,30 +431,48 @@ func (a *App) deleteLightboxCurrent() {
 		return
 	}
 	idx := max(0, min(len(gc.images)-1, a.lbIndex))
-	target := gc.images[idx]
-	s := &session.Session{Dir: gc.dir}
-	if err := s.DeleteImage(target.ID); err != nil {
-		logx.Printf("deleting notes image %s/%s: %v", sessID, target.ID, err)
+	a.deleteGalleryImage(sessID, gc.images[idx].ID)
+}
+
+func (a *App) deleteGalleryImage(sessID, imgID string) {
+	gc := a.galleries[sessID]
+	if gc == nil || len(gc.images) == 0 {
 		return
 	}
-	delete(gc.thumbs, target.ID)
+	idx := -1
+	for i, img := range gc.images {
+		if img.ID == imgID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	s := &session.Session{Dir: gc.dir}
+	if err := s.DeleteImage(imgID); err != nil {
+		logx.Printf("deleting notes image %s/%s: %v", sessID, imgID, err)
+		return
+	}
+	delete(gc.thumbs, imgID)
 	gc.images = append(gc.images[:idx], gc.images[idx+1:]...)
-	a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = "", 0, 0, nil
-	logx.Printf("notes image deleted from %s: %s", sessID, target.ID)
+	logx.Printf("notes image deleted from %s: %s", sessID, imgID)
 
-	if len(gc.images) == 0 {
-		a.closeLightbox()
-		if a.lightbox != nil {
-			a.lightbox.Close()
-		}
-	} else {
-		if idx >= len(gc.images) {
-			idx = len(gc.images) - 1
-		}
-		a.lbIndex = idx
-		a.loadLightboxFull(sessID, gc.images[idx])
-		if a.lightbox != nil {
-			a.lightbox.Refresh()
+	if a.lbSessID == sessID {
+		a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = "", 0, 0, nil
+		if len(gc.images) == 0 {
+			a.closeLightbox()
+			if a.lightbox != nil {
+				a.lightbox.Close()
+			}
+		} else {
+			if a.lbIndex >= len(gc.images) {
+				a.lbIndex = len(gc.images) - 1
+			}
+			a.loadLightboxFull(sessID, gc.images[a.lbIndex])
+			if a.lightbox != nil {
+				a.lightbox.Refresh()
+			}
 		}
 	}
 	a.reloadSessions()
@@ -446,7 +490,6 @@ func (a *App) loadLightboxFull(sessID string, meta session.NoteImage) {
 	if gc == nil || a.tray == nil {
 		return
 	}
-	key := "full:" + sessID + ":" + meta.ID
 	s := &session.Session{Dir: gc.dir}
 	go func() {
 		im, err := s.ReadImageFull(meta)
@@ -458,12 +501,17 @@ func (a *App) loadLightboxFull(sessID string, meta session.NoteImage) {
 		if len(pix) == 0 {
 			return
 		}
+		key := lightboxFullKey(sessID, meta, w, h)
 		a.tray.Post(func() {
 			if a.lbSessID != sessID {
 				return
 			}
 			curGC := a.galleries[sessID]
-			if curGC == nil || a.lbIndex < 0 || a.lbIndex >= len(curGC.images) || curGC.images[a.lbIndex].ID != meta.ID {
+			if curGC == nil || a.lbIndex < 0 || a.lbIndex >= len(curGC.images) {
+				return
+			}
+			cur := curGC.images[a.lbIndex]
+			if cur.ID != meta.ID || !cur.AddedAt.Equal(meta.AddedAt) {
 				return
 			}
 			a.lbFullKey, a.lbFullW, a.lbFullH, a.lbFullPix = key, w, h, pix

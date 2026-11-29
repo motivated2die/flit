@@ -198,9 +198,22 @@ func (s *Session) AddImage(src image.Image, meetingAt time.Duration, hasTime boo
 		return NoteImage{}, err
 	}
 	nextNum := 1
+	var maxAdded time.Time
 	for _, img := range existing {
 		if n := parseImageSeq(img.ID); n >= nextNum {
 			nextNum = n + 1
+		}
+		if img.AddedAt.After(maxAdded) {
+			maxAdded = img.AddedAt
+		}
+	}
+	if entries, rerr := os.ReadDir(s.Dir); rerr == nil {
+		for _, e := range entries {
+			if name, ok := strings.CutSuffix(e.Name(), imageExt); ok {
+				if n := parseImageSeq(name); n >= nextNum {
+					nextNum = n + 1
+				}
+			}
 		}
 	}
 	id := fmt.Sprintf("img-%03d", nextNum)
@@ -210,10 +223,14 @@ func (s *Session) AddImage(src image.Image, meetingAt time.Duration, hasTime boo
 		return NoteImage{}, err
 	}
 
+	addedAt := time.Now().UTC()
+	if !addedAt.After(maxAdded) {
+		addedAt = maxAdded.Add(time.Nanosecond)
+	}
 	meta := NoteImage{
 		ID:        id,
 		File:      fileName,
-		AddedAt:   time.Now().UTC(),
+		AddedAt:   addedAt,
 		MeetingAt: meetingAt,
 		HasTime:   hasTime,
 		Width:     fullW,

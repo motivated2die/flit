@@ -59,7 +59,7 @@ func TestNotesGalleryRenderLightboxStepAndDelete(t *testing.T) {
 		gc.thumbs[m.ID] = &cachedThumb{w: w, h: h, pix: pix}
 	}
 
-	// Integrated session page shows peeking gallery and renders cleanly in both themes.
+	// Integrated session page shows peeking gallery via PeekStack and renders cleanly in both themes.
 	a.page = pageSession + s.Meta.ID
 	cSess, err := ui.LayoutFrame(a.frame(), 960, 1200, 1, "")
 	if err != nil {
@@ -68,6 +68,66 @@ func TestNotesGalleryRenderLightboxStepAndDelete(t *testing.T) {
 	if _, ok := cSess.HitByID("gallery:" + s.Meta.ID + ":strip"); !ok {
 		t.Fatal("missing peeking gallery strip hitbox on session page")
 	}
+	tileID1 := "gallery:" + s.Meta.ID + ":tile:" + m1.ID
+	if _, ok := cSess.HitByID(tileID1); !ok {
+		t.Fatalf("missing per-tile hitbox %q", tileID1)
+	}
+
+	// Quick delete via thumbnail hover + 2-click confirm -> "Click again" -> delete.
+	galNode := a.notesGalleryNode(s, true).(ui.ImageGallery)
+	if len(galNode.Items) != 2 || galNode.ConfirmID != "" {
+		t.Fatalf("initial gallery node = %+v", galNode)
+	}
+	galNode.OnDelete(1, false) // first click on m2: arms confirm
+	galArmed := a.notesGalleryNode(s, true).(ui.ImageGallery)
+	if galArmed.ConfirmID != m2.ID {
+		t.Fatalf("expected ConfirmID=%q after first click, got %q", m2.ID, galArmed.ConfirmID)
+	}
+	galArmed.OnDelete(1, false) // second click confirms
+	if rem, err := s.Images(); err != nil || len(rem) != 1 || rem[0].ID != m1.ID {
+		t.Fatalf("after 2-click quick delete: %+v err=%v", rem, err)
+	}
+
+	// Shift+click deletes immediately in one click.
+	m2b, err := s.AddImage(makeAppTestImage(700, 500, color.NRGBA{R: 120, G: 60, B: 200, A: 255}), 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gc.images = append(gc.images, m2b)
+	galNode2 := a.notesGalleryNode(s, true).(ui.ImageGallery)
+	galNode2.OnDelete(1, true)
+	if rem, err := s.Images(); err != nil || len(rem) != 1 || rem[0].ID != m1.ID {
+		t.Fatalf("after Shift+click delete: %+v err=%v", rem, err)
+	}
+
+	// Deleting last image and adding a new one with different dimensions yields a distinct key.
+	oldKey := galNode.Items[0].Key
+	a.deleteGalleryImage(s.Meta.ID, m1.ID)
+	m3, err := s.AddImage(makeAppTestImage(1024, 768, color.NRGBA{R: 90, G: 190, B: 240, A: 255}), 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gc.images = append(gc.images, m3)
+	if th, err := s.ReadImageThumb(m3); err == nil {
+		pix, w, h := ui.ImageToBGRA(th)
+		gc.thumbs[m3.ID] = &cachedThumb{w: w, h: h, pix: pix}
+	}
+	newNode := a.notesGalleryNode(s, true).(ui.ImageGallery)
+	if newNode.Items[0].Key == oldKey {
+		t.Fatalf("bitmap cache key collided across deleted+repasted image: %q", oldKey)
+	}
+
+	// Re-add m2 for lightbox stepping/delete coverage.
+	m2, err = s.AddImage(makeAppTestImage(480, 360, color.NRGBA{R: 40, G: 180, B: 80, A: 255}), 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gc.images = append(gc.images, m2)
+	if th, err := s.ReadImageThumb(m2); err == nil {
+		pix, w, h := ui.ImageToBGRA(th)
+		gc.thumbs[m2.ID] = &cachedThumb{w: w, h: h, pix: pix}
+	}
+
 	defer ui.SetTheme(false)
 	for _, light := range []bool{false, true} {
 		ui.SetTheme(light)
@@ -108,7 +168,7 @@ func TestNotesGalleryRenderLightboxStepAndDelete(t *testing.T) {
 	}
 
 	a.deleteLightboxCurrent()
-	if remaining, err := s.Images(); err != nil || len(remaining) != 1 || remaining[0].ID != m1.ID {
+	if remaining, err := s.Images(); err != nil || len(remaining) != 1 || remaining[0].ID != m3.ID {
 		t.Fatalf("after first delete: %+v err=%v", remaining, err)
 	}
 	a.deleteLightboxCurrent()

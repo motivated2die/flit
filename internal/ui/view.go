@@ -135,6 +135,7 @@ type Ctx struct {
 	// Interaction state, kept by the window between passes.
 	Hover, Pressed string
 	HoverSince     time.Time
+	Shift          bool
 	Scroll         map[string]float32
 	// ScrollTo smoothly scrolls a scroll area to a target offset; SetScroll
 	// jumps immediately and cancels any running smooth scroll (dragging).

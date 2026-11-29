@@ -125,11 +125,16 @@ func hr(r uintptr, what string) error {
 	return nil
 }
 
+type cachedBitmap struct {
+	bmp  *comObj
+	w, h int
+}
+
 type d2d struct {
 	factory, dwrite, rt, brush *comObj
 	formats                    map[fmtKey]*comObj
-	paraHeights                map[paraKey]float32 // ParagraphHeight results (UI thread only)
-	bitmaps                    map[string]*comObj  // Canvas.Bitmap's pictures (UI thread only)
+	paraHeights                map[paraKey]float32     // ParagraphHeight results (UI thread only)
+	bitmaps                    map[string]cachedBitmap // Canvas.Bitmap's pictures (UI thread only)
 	paraLines                  map[paraKey]*TextLines
 	styledLines                map[string]*TextLines // StyledLines results
 }
@@ -404,7 +409,7 @@ type HwndTarget struct {
 	w, h    uint32
 	rt      *comObj
 	brush   *comObj
-	bitmaps map[string]*comObj
+	bitmaps map[string]cachedBitmap
 }
 
 // ready reports whether the render target has been created.
@@ -416,7 +421,9 @@ func (t *HwndTarget) Free() {
 		return
 	}
 	for k, b := range t.bitmaps {
-		b.release()
+		if b.bmp != nil {
+			b.bmp.release()
+		}
 		delete(t.bitmaps, k)
 	}
 	t.brush.release()
@@ -522,10 +529,12 @@ func (t *HwndTarget) CaptureBrush(draw func(*Painter), bg ColorF) (*comObj, erro
 	}
 	defer solid.release()
 
-	var bmps map[string]*comObj
+	var bmps map[string]cachedBitmap
 	defer func() {
 		for _, b := range bmps {
-			b.release()
+			if b.bmp != nil {
+				b.bmp.release()
+			}
 		}
 	}()
 
@@ -576,7 +585,7 @@ type Painter struct {
 	g        *d2d
 	rt       *comObj
 	brushObj *comObj
-	bitmaps  *map[string]*comObj
+	bitmaps  *map[string]cachedBitmap
 }
 
 // Begin binds the software render target to s and clears it to transparent.
@@ -871,15 +880,25 @@ func (p *Painter) drawBitmap(key string, dst RectF, srcW, srcH int, opacity floa
 		return
 	}
 	bmps := *p.bitmaps
-	bmp := bmps[key]
-	if bmp == nil {
+	entry, ok := bmps[key]
+	if ok && (entry.bmp == nil || entry.w != srcW || entry.h != srcH) {
+		if entry.bmp != nil {
+			entry.bmp.release()
+		}
+		delete(bmps, key)
+		ok = false
+	}
+	bmp := entry.bmp
+	if !ok {
 		pix := pixels()
 		if len(pix) < 4*srcW*srcH {
 			return
 		}
 		if len(bmps) >= 128 { // keep gallery thumbnails and UI bitmaps warm across repaints
 			for k, b := range bmps {
-				b.release()
+				if b.bmp != nil {
+					b.bmp.release()
+				}
 				delete(bmps, k)
 			}
 		}
@@ -892,10 +911,10 @@ func (p *Painter) drawBitmap(key string, dst RectF, srcW, srcH int, opacity floa
 			return
 		}
 		if bmps == nil {
-			bmps = map[string]*comObj{}
+			bmps = map[string]cachedBitmap{}
 			*p.bitmaps = bmps
 		}
-		bmps[key] = bmp
+		bmps[key] = cachedBitmap{bmp: bmp, w: srcW, h: srcH}
 	}
 	bbp := struct{ ExtendX, ExtendY, Interp uint32 }{0, 0, interp} // clamp
 	bp := struct {

@@ -89,6 +89,7 @@ const (
 	wmClose         = 0x0010
 	wmActivate      = 0x0006
 	wmKeyDown       = 0x0100
+	wmKeyUp         = 0x0101
 	wmGetMinMaxInfo = 0x0024
 	wmMouseWheel    = 0x020A
 	wmSetIcon       = 0x0080
@@ -224,6 +225,7 @@ func (h *host) paint() {
 	}
 	c := NewCtx(h.scale, h.metrics, time.Now(), h.hover, h.pressed, h.scroll)
 	c.HoverSince = h.hoverSince
+	c.Shift = keyDown(vkShift)
 	c.ScrollTo = h.scrollSmoothly
 	c.SetScroll = func(id string, to float32) {
 		delete(h.scrollTo, id)
@@ -718,7 +720,15 @@ func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		h.typed(uint16(wp))
 		return 0, true
+	case wmKeyUp:
+		if wp == vkShift && h.hover != "" {
+			h.Invalidate()
+		}
+		return 0, false
 	case wmKeyDown:
+		if wp == vkShift && h.hover != "" {
+			h.Invalidate()
+		}
 		if h.focus != "" {
 			if t, ok := h.focused(); ok && t.Key != nil {
 				m := Mods{Ctrl: keyDown(vkControl), Shift: keyDown(vkShift), Alt: keyDown(vkMenu)}
