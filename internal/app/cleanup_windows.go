@@ -137,11 +137,14 @@ func (a *App) afterCleanup() {
 }
 
 // uninstall starts the installed flit's uninstaller with the choice made
-// in the popover; it quits this flit, then removes the program (and, with
-// wipe, the data folder).
-func (a *App) uninstall(wipe bool) {
+// in the popover; it quits this flit, then removes the program (and,
+// according to mode, personal data or the whole data folder).
+func (a *App) uninstall(mode uninstallMode) {
 	args := []string{install.UninstallFlag, uninstallConfirmed}
-	if wipe {
+	switch mode {
+	case uninstallPersonalOnly:
+		args = append(args, uninstallPersonal)
+	case uninstallAll:
 		args = append(args, uninstallWipe)
 	}
 	cmd := exec.Command(install.Exe(), args...)
@@ -156,38 +159,55 @@ func (a *App) uninstall(wipe bool) {
 
 // askUninstall opens the uninstall popover, keeping the data by default.
 func (a *App) askUninstall() {
-	a.uninstallAsk, a.uninstallWipe = true, false
+	a.uninstallAsk, a.uninstallMode = true, uninstallKeep
 	a.dataSize = dirSize(a.dataDir)
+	a.modelsSize = dirSize(modelsDir(a.dataDir)) +
+		dirSize(filepath.Join(a.dataDir, "llm")) +
+		dirSize(speakerid.RuntimeRoot(a.dataDir)) +
+		dirSize(filepath.Join(a.dataDir, "engine"))
 	a.invalidate()
 }
 
 // closePopover closes any active modal/dropdown popover (Cancel, Esc, backdrop).
 func (a *App) closePopover() {
-	if a.uninstallAsk || a.copyMenuOpen {
+	if a.uninstallAsk || a.copyMenuOpen || a.notesCopyMenuOpen || a.rotateModal {
 		a.uninstallAsk = false
 		a.copyMenuOpen = false
+		a.notesCopyMenuOpen = false
+		if a.rotateModal {
+			a.closeRotateModal()
+			return
+		}
 		a.invalidate()
 	}
 }
 
 // uninstallPopover asks what happens to flit's data when it goes: kept
-// (the default, as from Windows' Installed apps) or deleted with it.
+// (the default, as from Windows' Installed apps), personal data deleted while
+// keeping downloaded models/runtimes, or everything deleted.
 func (a *App) uninstallPopover() ui.Node {
-	size := sysinfo.Bytes(uint64(a.dataSize))
-	wipe := a.uninstallWipe
-	choose := func(w bool) func() { return func() { a.uninstallWipe = w; a.invalidate() } }
+	totalSize := sysinfo.Bytes(uint64(a.dataSize))
+	modelsSize := sysinfo.Bytes(uint64(a.modelsSize))
+	personalSize := sysinfo.Bytes(uint64(max(0, a.dataSize-a.modelsSize)))
+	mode := a.uninstallMode
+	choose := func(m uninstallMode) func() { return func() { a.uninstallMode = m; a.invalidate() } }
 	note := "They stay in " + shortenPath(a.dataDir) + ", with the downloaded speech models; installing flit again picks them up."
-	action := ui.Button{ID: "uninstall:go", Label: "Uninstall", Primary: true, OnClick: func() { a.uninstall(false) }}
-	if wipe {
+	action := ui.Button{ID: "uninstall:go", Label: "Uninstall", Primary: true, OnClick: func() { a.uninstall(uninstallKeep) }}
+	switch mode {
+	case uninstallPersonalOnly:
+		note = "Personal data and encryption keys go and can't be brought back. Downloaded models and runtimes stay in " + shortenPath(a.dataDir) + " so reinstalling starts fresh without re-downloading."
+		action = ui.Button{ID: "uninstall:go", Label: "Uninstall and delete", Glyph: ui.GlyphDelete, Danger: true, OnClick: func() { a.uninstall(uninstallPersonalOnly) }}
+	case uninstallAll:
 		note = "Everything flit stored goes, and can't be brought back."
-		action = ui.Button{ID: "uninstall:go", Label: "Uninstall and delete", Glyph: ui.GlyphDelete, Danger: true, OnClick: func() { a.uninstall(true) }}
+		action = ui.Button{ID: "uninstall:go", Label: "Uninstall and delete", Glyph: ui.GlyphDelete, Danger: true, OnClick: func() { a.uninstall(uninstallAll) }}
 	}
 	return ui.VStack{Gap: 10, Items: []ui.Node{
 		ui.Label{Text: "Uninstall flit", Large: true},
 		ui.Para{Text: "This removes the app, its Start Menu entry, its entry in Installed apps and autostart. What should happen to what flit stored?", Muted: true},
 		ui.Space(2),
-		ui.ChoiceRow{ID: "uninstall:keep", Title: "Keep my recordings", Detail: "Recordings, transcripts and settings stay (" + size + ")", Selected: !wipe, Level: -1, OnClick: choose(false)},
-		ui.ChoiceRow{ID: "uninstall:wipe", Title: "Delete everything", Detail: "Recordings, transcripts, speech models and settings (" + size + ")", Selected: wipe, Level: -1, OnClick: choose(true)},
+		ui.ChoiceRow{ID: "uninstall:keep", Title: "Keep my recordings", Detail: "Recordings, transcripts and settings stay (" + totalSize + ")", Selected: mode == uninstallKeep, Level: -1, OnClick: choose(uninstallKeep)},
+		ui.ChoiceRow{ID: "uninstall:personal", Title: "Delete personal data, keep models", Detail: "Deletes recordings, transcripts, notes, vault key and settings (" + personalSize + "); keeps models and runtimes (" + modelsSize + ")", Selected: mode == uninstallPersonalOnly, Level: -1, OnClick: choose(uninstallPersonalOnly)},
+		ui.ChoiceRow{ID: "uninstall:wipe", Title: "Delete everything", Detail: "Recordings, transcripts, models, runtimes and settings (" + totalSize + ")", Selected: mode == uninstallAll, Level: -1, OnClick: choose(uninstallAll)},
 		ui.Para{Text: note, Muted: true, Small: true},
 		ui.Space(4),
 		ui.HStack{Gap: 8, Right: true, Items: []ui.Node{

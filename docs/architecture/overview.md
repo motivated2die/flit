@@ -39,7 +39,8 @@ Status: **partly built** (2026-11-21). The engine path is real and measured end 
 | `internal/summary` | summaries from the transcript and the notes: cues, one call per @flit question, single pass or sections with checked quotes, tidying ([research/summary-experiments.md](../research/summary-experiments.md)) | first version |
 | `internal/instance` | single-instance mutex, finding and signalling the running copy (registered window messages) | built |
 | `internal/install` | dropper install to `%LOCALAPPDATA%\Programs\flit`, Installed-apps entry, Start Menu shortcut, autostart, uninstall; HKCU only | built (registry/shortcut untested by design) |
-| `internal/config`, `internal/logx` | `config.json` (atomic save, broken file kept), scrubbed log with an in-memory tail of the last 200 lines for the Debug page | built |
+| `internal/config`, `internal/logx` | `config.json` (atomic save, broken file kept; sensitive fields split into encrypted `secrets.json`), scrubbed log with an in-memory tail of the last 200 lines for the Debug page | built |
+| `internal/vault` | envelope encryption at rest (AES-256-GCM + HKDF-SHA256, DPAPI + `FLIT-` recovery key slots in `vault.json`, seekable chunked & append-stream audio AEAD, encrypted `.zip` export/import) | built |
 | `internal/sysinfo` | memory (`K32GetProcessMemoryInfo`), CPU (`GetProcessTimes`), per-core thread meter (`NtQuerySystemInformation`), multi-PID GPU engine utilization (`pdh.dll`), and DXGI + `vulkan-1.dll` hardware readiness detection | built |
 | `internal/download` | resumable, size- and SHA-256-checked downloads | built |
 | `internal/update` | the latest full release on GitHub, version comparison, the exe's download checked against `SHA256SUMS.txt`, hosts held to GitHub; the app side (`internal/app/update_windows.go`) checks twice a day and offers it as an *Update available* pill at the bottom of the sidebar ([ADR 0010](../decisions/0010-updates-from-github-releases.md)) | built; releases from `.github/workflows/release.yml` ([RELEASING.md](../RELEASING.md)) |
@@ -80,13 +81,15 @@ Proposed, not built: a notes editor on each recording and summaries on request b
 
 | Path | Content |
 |---|---|
-| `config.json` | settings |
-| `sessions\<date>_<time>_<provider>\meta.json` | provider, window title, start/end, language, state, chunk progress |
-| `sessions\…\me.m4a`, `them.m4a` | 48 kHz mono mic (64 kbps) and 48 kHz stereo meeting (96 kbps) AAC tracks (~70 MiB/hr; legacy `.wav` also supported; deleted after transcription unless kept) |
-| `sessions\…\transcript.json` | segments: track, speaker, t0/t1, text, words |
-| `sessions\…\speakers.json` | the names and optional known-person links the user gave the speakers (`me`, `them`, `meSpeakers`, `speakers`, and `meta` by slot); `.txt`/`.md` are rewritten with them |
-| `sessions\…\speaker_vectors.json` | extracted centroid and clip voiceprint vectors for a session (only when voice recognition is opted in; no audio clips saved) |
-| `people.json` | known people (`id`, unique `name`, and accumulated voiceprint vectors; preserved when recordings are deleted) |
+| `config.json` | non-secret app settings (and legacy plaintext fallback before vault setup) |
+| `vault.json`, `vault.json.bak` | envelope-wrapped 256-bit Vault Master Key (Windows DPAPI slot + `FLIT-` recovery slot) |
+| `secrets.json` | encrypted `CalendarURL`, user's name, and custom vocabulary |
+| `sessions\<date>_<time>_<provider>\meta.json` | encrypted provider, window title, start/end, language, state, chunk progress |
+| `sessions\…\me.m4a`, `them.m4a` | encrypted 48 kHz mono mic (64 kbps) and 48 kHz stereo meeting (96 kbps) AAC tracks (~70 MiB/hr; legacy `.wav` also supported; deleted after transcription unless kept) |
+| `sessions\…\transcript.json` | encrypted segments: track, speaker, t0/t1, text, words |
+| `sessions\…\speakers.json` | encrypted names and optional known-person links the user gave the speakers (`me`, `them`, `meSpeakers`, `speakers`, and `meta` by slot); `.txt`/`.md` are rewritten with them |
+| `sessions\…\speaker_vectors.json` | encrypted centroid and clip voiceprint vectors for a session (only when voice recognition is opted in; no audio clips saved) |
+| `people.json` | encrypted known people (`id`, unique `name`, and accumulated voiceprint vectors; preserved when recordings are deleted) |
 | `speaker-engine\<version>\` | pinned `sherpa-onnx` DLLs (downloaded on demand when voice recognition is opted in) |
 | `models\<id>\<file>.gguf` | downloaded models |
 | `engine\<version>\` | transcribe.cpp DLLs (if unpacked from the exe) |

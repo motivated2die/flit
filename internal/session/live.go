@@ -10,6 +10,7 @@ import (
 	"github.com/motivated2die/flit/internal/audio/track"
 	"github.com/motivated2die/flit/internal/pipeline"
 	"github.com/motivated2die/flit/internal/transcript"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // LiveFile holds what was transcribed so far: during the meeting (live
@@ -36,7 +37,7 @@ func (l *liveState) track(t transcript.Track) *pipeline.Progressive {
 // (otherwise its text would be the wrong one); else an empty state.
 func (s *Session) loadLive(language string) *liveState {
 	fresh := &liveState{Language: language, Model: s.Meta.Model, Me: pipeline.Progressive{Track: transcript.Me}, Them: pipeline.Progressive{Track: transcript.Them}}
-	b, err := os.ReadFile(s.Path(LiveFile))
+	b, err := vault.ReadFile(s.Path(LiveFile))
 	if err != nil {
 		return fresh
 	}
@@ -63,7 +64,7 @@ func (s *Session) DiscardLive() { _ = os.Remove(s.Path(LiveFile)) }
 // LiveProgress is how far live transcription has come: the time up to
 // which both tracks are transcribed (zero: nothing yet).
 func (s *Session) LiveProgress() time.Duration {
-	b, err := os.ReadFile(s.Path(LiveFile))
+	b, err := vault.ReadFile(s.Path(LiveFile))
 	if err != nil {
 		return 0
 	}

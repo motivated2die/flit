@@ -150,6 +150,86 @@ func TestMenuButtonOpenClickAndBackdropClose(t *testing.T) {
 	}
 }
 
+func TestMenuButtonAlignRightAnchorsFlushWithRightEdge(t *testing.T) {
+	mb := MenuButton{
+		ID:         "notes:copy:1",
+		Label:      "Copy",
+		Glyph:      GlyphCopy,
+		Small:      true,
+		Chevron:    true,
+		AlignRight: true,
+		Open:       true,
+		OnToggle:   func() {},
+		Items: []MenuOption{
+			{ID: "md", Label: "Markdown", OnClick: func() {}},
+			{ID: "rich-images", Label: "Rich text with images", Detail: "Word, OneNote", OnClick: func() {}},
+		},
+	}
+	c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+	Root(c, CaptionRow{Text: "Notes", Right: mb}, 700, 400)
+	btnHit, ok := c.HitByID("notes:copy:1")
+	if !ok {
+		t.Fatal("missing notes:copy:1 button")
+	}
+	popHit, ok := c.HitByID("notes:copy:1:pop")
+	if !ok {
+		t.Fatal("missing notes:copy:1:pop menu surface")
+	}
+	if diff := popHit.R.R - btnHit.R.R; diff < -1 || diff > 1 {
+		t.Fatalf("AlignRight popover right=%v != button right=%v", popHit.R.R, btnHit.R.R)
+	}
+}
+
+type plainMenuRecorder struct {
+	recorder
+	roundRects int
+	textRect   RectF
+}
+
+func (p *plainMenuRecorder) RoundRect(_ RectF, _ float32, _ ColorF) { p.roundRects++ }
+func (p *plainMenuRecorder) Text(s string, r RectF, _ Font, _ ColorF) {
+	p.texts = append(p.texts, s)
+	if s == "Copy" || s == "Copied" {
+		p.textRect = r
+	}
+}
+
+func TestMenuButtonPlainMatchesLinkAndDoesNotClipText(t *testing.T) {
+	for _, label := range []string{"Copy", "Copied"} {
+		glyph := GlyphCopy
+		if label == "Copied" {
+			glyph = GlyphCheck
+		}
+		mb := MenuButton{
+			ID:         "notes:copy:1",
+			Label:      label,
+			Glyph:      glyph,
+			Plain:      true,
+			Chevron:    true,
+			AlignRight: true,
+			OnToggle:   func() {},
+		}
+		c := NewCtx(1, fakeMetrics{}, time.Now(), "", "", nil)
+		Root(c, CaptionRow{Text: "Notes", Right: mb}, 700, 400)
+		hit, ok := c.HitByID("notes:copy:1")
+		if !ok {
+			t.Fatalf("%s: missing notes:copy:1 button", label)
+		}
+		if hit.R.H() != 28 {
+			t.Fatalf("%s: height = %v, want 28 matching Link/CaptionRow", label, hit.R.H())
+		}
+		rec := &plainMenuRecorder{}
+		c.Paint(rec)
+		if rec.roundRects != 0 {
+			t.Fatalf("%s: Plain MenuButton drew %d RoundRect(s), want 0 (no pill)", label, rec.roundRects)
+		}
+		wantW := fakeMetrics{}.TextWidth(label, c.F(fontBody))
+		if rec.textRect.W() < wantW {
+			t.Fatalf("%s: text box width %v < measured %v (label clipped)", label, rec.textRect.W(), wantW)
+		}
+	}
+}
+
 func TestRecordingRowSpeakerHoverDelayAndLinkAlign(t *testing.T) {
 	now := time.Now()
 	row := RecordingRow{

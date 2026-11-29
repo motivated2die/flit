@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // ErrFormat means the file isn't an M4A/AAC stream this package reads.
@@ -57,7 +59,7 @@ func WriteM4A(dstPath string, meta Meta, src io.ReaderAt) error {
 	}
 
 	tmp := dstPath + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := vault.CreateChunkedFile(tmp)
 	if err != nil {
 		return err
 	}
@@ -112,7 +114,11 @@ func WriteM4A(dstPath string, meta Meta, src io.ReaderAt) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dstPath)
+	if err := vault.WriteAtomicRenameRetry(tmp, dstPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func buildMoov(meta Meta, asc []byte, chunkOffset uint64) []byte {
@@ -664,16 +670,11 @@ func parseESDS(b []byte) []byte {
 // Recover remuxes a crash-leftover ADTS AAC file (aacPath) into a standard
 // seekable M4A file (m4aPath) without re-encoding, and removes aacPath.
 func Recover(aacPath, m4aPath string) error {
-	f, err := os.Open(aacPath)
+	f, err := vault.OpenAudioReader(aacPath)
 	if err != nil {
 		return err
 	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return err
-	}
-	rate, ch, _, frames := scanADTS(f, st.Size(), 0, nil)
+	rate, ch, _, frames := scanADTS(f, f.Size(), 0, nil)
 	if len(frames) == 0 || rate == 0 || ch == 0 {
 		f.Close()
 		return fmt.Errorf("%w: empty or unreadable ADTS stream", ErrFormat)

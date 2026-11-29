@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,6 +36,7 @@ const (
 	GlyphDocument       = "file-text"
 	GlyphBack           = "arrow-left"
 	GlyphChevron        = "chevron-right"
+	GlyphChevronLeft    = "chevron-left"
 	GlyphRefresh        = "refresh"
 	GlyphCheck          = "check"
 	GlyphWarning        = "alert-triangle"
@@ -47,6 +49,7 @@ const (
 	GlyphPlay           = "player-play-filled"
 	GlyphPause          = "player-pause-filled"
 	GlyphDelete         = "trash"
+	GlyphDeleteFilled   = "trash-filled"
 	GlyphArticle        = "file-text" // a meeting with notes / Meetings nav
 	GlyphFileSignal     = "file-signal"
 	GlyphFileTextAI     = "file-text-ai"
@@ -81,12 +84,21 @@ func col(c interface{ RGBA() (r, g, b, a uint32) }) ColorF { return RGBA(c, 1) }
 // --- layout -------------------------------------------------------------
 
 // VStack stacks nodes vertically with Gap between them.
+// MaxW, when positive, caps the column width (in logical px) and centres it
+// horizontally within the available width.
 type VStack struct {
 	Gap   float32
+	MaxW  float32
 	Items []Node
 }
 
 func (s VStack) Layout(c *Ctx, x, y, w float32) float32 {
+	if s.MaxW > 0 {
+		if mw := c.Px(s.MaxW); mw < w {
+			x += float32(math.Round(float64((w - mw) / 2)))
+			w = mw
+		}
+	}
 	h := float32(0)
 	first := true
 	for _, it := range s.Items {
@@ -103,11 +115,12 @@ func (s VStack) Layout(c *Ctx, x, y, w float32) float32 {
 }
 
 // HStack places nodes side by side: Sized nodes at their width, the others
-// sharing what is left. Right aligns a row of only Sized nodes to the right.
+// sharing what is left. Right aligns or Center centres a row of only Sized nodes.
 type HStack struct {
-	Gap   float32
-	Items []Node
-	Right bool
+	Gap    float32
+	Items  []Node
+	Right  bool
+	Center bool
 }
 
 func (s HStack) Layout(c *Ctx, x, y, w float32) float32 {
@@ -135,8 +148,13 @@ func (s HStack) Layout(c *Ctx, x, y, w float32) float32 {
 		}
 	}
 	cx := x
-	if s.Right && flex == 0 {
-		cx = x + rest
+	if flex == 0 {
+		switch {
+		case s.Right:
+			cx = x + rest
+		case s.Center:
+			cx = x + max(0, rest/2)
+		}
 	}
 	h := float32(0)
 	for i, it := range items {
@@ -219,11 +237,22 @@ type Label struct {
 	Muted  bool
 	Strong bool
 	Large  bool
+	Title  bool
+	Mono   bool
 	Right  bool
+	Center bool
 }
 
 func (l Label) font() Font {
+	if l.Mono {
+		if l.Large {
+			return Font{Family: "Consolas", Size: 14, Weight: 600}
+		}
+		return fontMono
+	}
 	switch {
+	case l.Title:
+		return fontTitle
 	case l.Large:
 		return fontLarge
 	case l.Strong:
@@ -237,7 +266,11 @@ func (l Label) Width(c *Ctx) float32 { return c.M.TextWidth(l.Text, c.F(l.font()
 func (l Label) Layout(c *Ctx, x, y, w float32) float32 {
 	f := c.F(l.font())
 	f.Right = l.Right
+	f.Center = l.Center
 	h := c.Px(f.Size/c.Scale*1.6 + 2)
+	if l.Title {
+		h = c.Px(34)
+	}
 	color := col(ColText)
 	if l.Muted {
 		color = col(ColMuted)
@@ -251,10 +284,11 @@ func (l Label) Layout(c *Ctx, x, y, w float32) float32 {
 
 // Para is wrapped text; Mono sets it small in a fixed-width face (logs).
 type Para struct {
-	Text  string
-	Muted bool
-	Small bool
-	Mono  bool
+	Text   string
+	Muted  bool
+	Small  bool
+	Mono   bool
+	Center bool
 }
 
 func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
@@ -266,6 +300,7 @@ func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
 		f = fontSmall
 	}
 	f = c.F(f)
+	f.Center = p.Center
 	h := c.M.ParagraphHeight(p.Text, f, w)
 	color := col(ColText)
 	if p.Muted {
@@ -275,6 +310,74 @@ func (p Para) Layout(c *Ctx, x, y, w float32) float32 {
 	if c.Visible(r) {
 		c.Draw(func(cv Canvas) { cv.Paragraph(p.Text, r, f, color) })
 	}
+	return h
+}
+
+// StepIndicator draws numbered step circles centred horizontally, highlighted
+// progressively from left to right. Active is 1-based.
+type StepIndicator struct {
+	Total  int
+	Active int
+}
+
+func (s StepIndicator) Layout(c *Ctx, x, y, w float32) float32 {
+	if s.Total <= 0 {
+		return 0
+	}
+	const (
+		stepDiam = 26
+		stepGap  = 32
+		stepRowH = 34
+	)
+	d := c.Px(stepDiam)
+	rad := d / 2
+	gap := c.Px(stepGap)
+	h := c.Px(stepRowH)
+	totalW := float32(s.Total)*d + float32(max(0, s.Total-1))*gap
+	startX := x + (w-totalW)/2
+	cy := y + h/2
+
+	rowR := RectF{x, y, x + w, y + h}
+	if !c.Visible(rowR) {
+		return h
+	}
+
+	numFont := c.F(Font{Family: uiFont, Size: 11.5, Weight: 600, Center: true})
+	edge := max(1, c.Px(1.25))
+	lineInset := c.Px(4)
+	lineT := max(1, c.Px(1.5))
+
+	c.Draw(func(cv Canvas) {
+		for i := 1; i < s.Total; i++ {
+			leftEdge := startX + float32(i)*d + float32(i-1)*gap + lineInset
+			rightEdge := startX + float32(i)*(d+gap) - lineInset
+			if rightEdge <= leftEdge {
+				continue
+			}
+			lineCol := col(ColDivider)
+			if i < s.Active {
+				lineCol = RGBA(ColText, 0.45)
+			}
+			cv.RoundRect(RectF{leftEdge, cy - lineT/2, rightEdge, cy + lineT/2}, lineT/2, lineCol)
+		}
+		for i := 1; i <= s.Total; i++ {
+			cx := startX + float32(i-1)*(d+gap) + rad
+			numR := RectF{cx - rad, cy - rad, cx + rad, cy + rad}
+			switch {
+			case i == s.Active:
+				cv.Circle(cx, cy, rad, col(ColText))
+				cv.Text(strconv.Itoa(i), numR, numFont, col(ColInk))
+			case i < s.Active:
+				cv.Circle(cx, cy, rad, RGBA(ColText, 0.45))
+				cv.Circle(cx, cy, rad-edge, col(ColControlHi))
+				cv.Text(strconv.Itoa(i), numR, numFont, col(ColText))
+			default:
+				cv.Circle(cx, cy, rad, col(ColEdge))
+				cv.Circle(cx, cy, rad-edge, col(ColBase))
+				cv.Text(strconv.Itoa(i), numR, numFont, col(ColFaint))
+			}
+		}
+	})
 	return h
 }
 
@@ -348,14 +451,15 @@ func (Divider) Layout(c *Ctx, x, y, w float32) float32 {
 // Button is a pill with a label and an optional glyph. Primary buttons are
 // white with dark text; others are grey.
 type Button struct {
-	ID       string
-	Label    string
-	Glyph    string
-	Primary  bool
-	Disabled bool
-	Large    bool // a page's main action: taller, larger text
-	Small    bool // a chip: as low as the sidebar's update pill
-	Danger   bool // destructive: red text (red fill while hovered)
+	ID         string
+	Label      string
+	Glyph      string
+	TrailGlyph string // optional second icon beside Glyph when Label is empty (compact dual-icon pill)
+	Primary    bool
+	Disabled   bool
+	Large      bool // a page's main action: taller, larger text
+	Small      bool // a chip: as low as the sidebar's update pill
+	Danger     bool // destructive: red text (red fill while hovered)
 	// HoverDanger stays neutral until hovered, then turns red (Quit).
 	HoverDanger bool
 	// MorphKey, when set, links distinct button IDs that occupy the same
@@ -383,9 +487,24 @@ func (b Button) font() Font {
 	return f
 }
 
+func (b Button) dualMetrics(c *Ctx) (gx, gw, igap float32) {
+	switch {
+	case b.Large:
+		return c.Px(14), c.Px(16), c.Px(4)
+	case b.Small:
+		return c.Px(6), c.Px(13), c.Px(3)
+	default:
+		return c.Px(10), c.Px(16), c.Px(4)
+	}
+}
+
 func (b Button) naturalWidth(c *Ctx) float32 {
 	if b.iconOnly() {
 		return b.height(c) // round
+	}
+	if b.dualIcon() {
+		gx, gw, igap := b.dualMetrics(c)
+		return 2*gx + 2*gw + igap
 	}
 	pad := c.Px(16)
 	switch {
@@ -419,8 +538,11 @@ func (b Button) Width(c *Ctx) float32 {
 	return targetW
 }
 
-// iconOnly: a glyph without a label makes a round button.
-func (b Button) iconOnly() bool { return b.Label == "" && b.Glyph != "" }
+// iconOnly: a single glyph without a label or trailing glyph makes a round button.
+func (b Button) iconOnly() bool { return b.Label == "" && b.Glyph != "" && b.TrailGlyph == "" }
+
+// dualIcon: two icons side-by-side without a label makes a compact pill.
+func (b Button) dualIcon() bool { return b.Label == "" && b.Glyph != "" && b.TrailGlyph != "" }
 
 func (b Button) height(c *Ctx) float32 {
 	switch {
@@ -472,7 +594,7 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	case b.Primary:
 		fill, text = col(ColText), col(ColInk)
 	case (b.Danger || b.HoverDanger) && c.Hover == b.ID:
-		fill, text = col(ColLive), col(ColText)
+		fill, text = col(ColLive), col(ColInkOnDark)
 	case b.Danger:
 		text = col(ColLive)
 	case c.Hover == b.ID:
@@ -480,7 +602,7 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	vis := btnVisual{p: 1, fill: fill, ink: text}
 	if c.Buttons != nil && key != "" {
-		vis = c.Buttons.visual(key, b.Label, b.Glyph, fill, text, b.iconOnly(), c.Now)
+		vis = c.Buttons.visual(key, b.Label, b.Glyph, b.TrailGlyph, fill, text, b.iconOnly(), c.Now)
 		if vis.animating {
 			c.Animating = true
 			c.AnimatingFast = true
@@ -501,6 +623,10 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	if b.Small {
 		gw = c.Px(13)
 	}
+	_, _, igap := b.dualMetrics(c)
+	if b.dualIcon() {
+		gx, gw, igap = b.dualMetrics(c)
+	}
 	grLeft := RectF{r.L + gx, r.T, r.L + gx + gw, r.B}
 	grCenter := RectF{r.L + (r.W()-gw)/2, r.T, r.L + (r.W()+gw)/2, r.B}
 	gr := grLeft
@@ -509,7 +635,7 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 	}
 	if vis.animating && b.iconOnly() != vis.prevIconOnly {
 		// Smoothly slide the icon between centered (icon-only) and left-padded
-		// (icon+label) as the pill expands or collapses.
+		// (icon+label or dual-icon) as the pill expands or collapses.
 		st := float32(EaseOut(vis.p))
 		fromL, toL := grLeft.L, grCenter.L
 		if !b.iconOnly() {
@@ -518,8 +644,9 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 		il := fromL + (toL-fromL)*st
 		gr = RectF{il, r.T, il + gw, r.B}
 	}
+	grTrail := RectF{gr.R + igap, r.T, gr.R + igap + gw, r.B}
 	tr := RectF{r.L, r.T, r.R, r.B}
-	if b.Glyph != "" && !b.iconOnly() {
+	if b.Glyph != "" && !b.iconOnly() && !b.dualIcon() {
 		tr.L = gr.R + c.Px(5)
 		tr.R = r.R - c.Px(10)
 	}
@@ -553,6 +680,19 @@ func (b Button) Layout(c *Ctx, x, y, w float32) float32 {
 			}
 			if ga > 0.01 {
 				DrawIcon(cv, b.Glyph, gr, gw, scaleAlpha(text, ga))
+			}
+		}
+		// Outgoing / current trailing glyph for compact dual-icon buttons.
+		if vis.animating && vis.prevTrailGlyph != "" && vis.prevTrailGlyph != b.TrailGlyph && outA > 0.01 {
+			DrawIcon(cv, vis.prevTrailGlyph, grTrail, gw, scaleAlpha(text, outA))
+		}
+		if b.TrailGlyph != "" {
+			ta := float32(1)
+			if vis.animating && vis.prevTrailGlyph != b.TrailGlyph {
+				ta = inA
+			}
+			if ta > 0.01 {
+				DrawIcon(cv, b.TrailGlyph, grTrail, gw, scaleAlpha(text, ta))
 			}
 		}
 		// Outgoing label fades out briskly before incoming text settles.
@@ -785,6 +925,75 @@ func (s StepSlider) Layout(c *Ctx, x, y, w float32) float32 {
 			idx = max(0, min(idx, n-1))
 			onChange(idx, done)
 		})
+	}
+	return h
+}
+
+const (
+	themeSwitchW = 48
+	themeSwitchH = 24
+)
+
+// drawThemeSwitch renders the pill sun/moon switch inside r (used by both the
+// sidebar toggle and ThemeSwitch so their visuals stay identical).
+func drawThemeSwitch(cv Canvas, c *Ctx, r RectF, light, hover bool) {
+	rad := r.H() / 2
+	edge := max(1, c.Px(1))
+	trackCol := col(ColControl)
+	if hover {
+		trackCol = col(ColControlHi)
+	}
+	cv.RoundRect(r, rad, col(ColEdge))
+	cv.RoundRect(r.Inset(edge), rad-edge, trackCol)
+
+	// Active side pill knob (left = sun / light, right = moon / dark).
+	pad := c.Px(2)
+	halfW := (r.W() - 2*pad) / 2
+	knob := RectF{r.L + pad, r.T + pad, r.L + pad + halfW, r.B - pad}
+	if !light {
+		knob = RectF{r.R - pad - halfW, r.T + pad, r.R - pad, r.B - pad}
+	}
+	cv.RoundRect(knob, knob.H()/2, col(ColCard))
+
+	sunBox := RectF{r.L + pad, r.T + pad, r.L + pad + halfW, r.B - pad}
+	moonBox := RectF{r.R - pad - halfW, r.T + pad, r.R - pad, r.B - pad}
+	iconSz := c.Px(13)
+	sunCol, moonCol := col(ColFaint), col(ColText)
+	if light {
+		sunCol, moonCol = col(ColText), col(ColFaint)
+	}
+	DrawIcon(cv, GlyphSun, sunBox, iconSz, sunCol)
+	DrawIcon(cv, GlyphMoon, moonBox, iconSz, moonCol)
+}
+
+// ThemeSwitch is the sun/moon pill switch matching the sidebar's theme toggle.
+// When ID is empty it defaults to "theme:toggle" so Window.CaptureThemeRipple
+// originates its circular ripple from this switch.
+type ThemeSwitch struct {
+	ID       string
+	Light    bool
+	OnToggle func()
+}
+
+func (t ThemeSwitch) Width(c *Ctx) float32 { return c.Px(themeSwitchW) }
+
+func (t ThemeSwitch) Layout(c *Ctx, x, y, w float32) float32 {
+	h := c.Px(34)
+	tw, th := min(w, c.Px(themeSwitchW)), c.Px(themeSwitchH)
+	cy := y + h/2
+	r := RectF{x, cy - th/2, x + tw, cy + th/2}
+	if !c.Visible(r) {
+		return h
+	}
+	id := t.ID
+	if id == "" {
+		id = "theme:toggle"
+	}
+	hover := c.Hover == id
+	light := t.Light
+	c.Draw(func(cv Canvas) { drawThemeSwitch(cv, c, r, light, hover) })
+	if t.OnToggle != nil {
+		c.Click(id, r, t.OnToggle)
 	}
 	return h
 }

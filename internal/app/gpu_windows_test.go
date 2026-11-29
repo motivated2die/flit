@@ -38,21 +38,25 @@ func TestWelcomeGPURecommendationAndDownloadCard(t *testing.T) {
 		t.Fatalf("expected GPU enabled for both")
 	}
 
-	// Welcome shows the GPU picker (pre-selected on "Live & after", so "Off" and "After" are clickable)
-	// and includes the Vulkan download card.
+	// Welcome Step 3 omits the GPU picker to keep setup simple, hides the
+	// sidebar, shows language selection, and still includes Vulkan in neededModels.
 	a.page = pageWelcome
-	c, err := ui.LayoutFrame(a.frame(), 960, 2000, 1, "")
+	a.welcomeStep = welcomeStepSetup
+	f := a.frame()
+	if !f.HideSidebar {
+		t.Error("expected HideSidebar=true on Welcome Step 3")
+	}
+	c, err := ui.LayoutFrame(f, 960, 2000, 1, "")
 	if err != nil {
 		t.Skip("no Direct2D:", err)
 	}
-	if _, ok := c.HitByID("welcome:gpu:Off"); !ok {
-		t.Error("welcome:gpu:Off segment missing")
+	for _, id := range []string{"welcome:gpu:Off", "welcome:gpu:After", "welcome:gpu:Live & after"} {
+		if _, ok := c.HitByID(id); ok {
+			t.Errorf("%s should not appear in Welcome setup", id)
+		}
 	}
-	if _, ok := c.HitByID("welcome:gpu:After"); !ok {
-		t.Error("welcome:gpu:After segment missing")
-	}
-	if _, ok := c.HitByID("welcome:gpu:Live & after"); ok {
-		t.Error("welcome:gpu:Live & after should be selected (not an unselected click target)")
+	if _, ok := c.HitByID("welcome:lang:English"); !ok {
+		t.Error("welcome:lang:English segment missing on Welcome Step 3")
 	}
 	var hasVK bool
 	for _, m := range a.neededModels() {

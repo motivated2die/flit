@@ -23,31 +23,34 @@ type ButtonAnims struct {
 }
 
 type btnAnim struct {
-	wSp          spring1D
-	lastTick     time.Time
-	scale        float32
-	visInit      bool
-	label        string
-	prevLabel    string
-	glyph        string
-	prevGlyph    string
-	iconOnly     bool
-	prevIconOnly bool
-	fill         ColorF
-	prevFill     ColorF
-	ink          ColorF
-	prevInk      ColorF
-	changedAt    time.Time
+	wSp            spring1D
+	lastTick       time.Time
+	scale          float32
+	visInit        bool
+	label          string
+	prevLabel      string
+	glyph          string
+	prevGlyph      string
+	trailGlyph     string
+	prevTrailGlyph string
+	iconOnly       bool
+	prevIconOnly   bool
+	fill           ColorF
+	prevFill       ColorF
+	ink            ColorF
+	prevInk        ColorF
+	changedAt      time.Time
 }
 
 type btnVisual struct {
-	p            float64 // 0..1 morph progress (1 = settled)
-	prevLabel    string
-	prevGlyph    string
-	prevIconOnly bool
-	fill         ColorF
-	ink          ColorF
-	animating    bool
+	p              float64 // 0..1 morph progress (1 = settled)
+	prevLabel      string
+	prevGlyph      string
+	prevTrailGlyph string
+	prevIconOnly   bool
+	fill           ColorF
+	ink            ColorF
+	animating      bool
 }
 
 func (a *ButtonAnims) get(key string) *btnAnim {
@@ -85,18 +88,18 @@ func (a *ButtonAnims) width(key string, targetW, scale float32, now time.Time) (
 	return float32(st.wSp.pos), moving
 }
 
-// visual tracks label, glyph, icon-only mode, and state-change fill/ink blends.
-// Hover colour changes stay instant; fill/ink only cross-fade when the button's
-// label, glyph, or icon-only state changes.
-func (a *ButtonAnims) visual(key, label, glyph string, fill, ink ColorF, iconOnly bool, now time.Time) btnVisual {
+// visual tracks label, glyph, trail glyph, icon-only mode, and state-change
+// fill/ink blends. Hover colour changes stay instant; fill/ink only cross-fade
+// when the button's label, glyph, trail glyph, or icon-only state changes.
+func (a *ButtonAnims) visual(key, label, glyph, trailGlyph string, fill, ink ColorF, iconOnly bool, now time.Time) btnVisual {
 	st := a.get(key)
 	if !st.visInit {
 		st.visInit = true
-		st.label, st.glyph, st.iconOnly = label, glyph, iconOnly
+		st.label, st.glyph, st.trailGlyph, st.iconOnly = label, glyph, trailGlyph, iconOnly
 		st.fill, st.ink = fill, ink
 		return btnVisual{p: 1, fill: fill, ink: ink}
 	}
-	if label != st.label || glyph != st.glyph || iconOnly != st.iconOnly {
+	if label != st.label || glyph != st.glyph || trailGlyph != st.trailGlyph || iconOnly != st.iconOnly {
 		// Capture current blended colours if interrupting an earlier morph.
 		curFill, curInk := st.fill, st.ink
 		if !st.changedAt.IsZero() {
@@ -106,9 +109,9 @@ func (a *ButtonAnims) visual(key, label, glyph string, fill, ink ColorF, iconOnl
 				curInk = lerpColorF(st.prevInk, st.ink, t)
 			}
 		}
-		st.prevLabel, st.prevGlyph, st.prevIconOnly = st.label, st.glyph, st.iconOnly
+		st.prevLabel, st.prevGlyph, st.prevTrailGlyph, st.prevIconOnly = st.label, st.glyph, st.trailGlyph, st.iconOnly
 		st.prevFill, st.prevInk = curFill, curInk
-		st.label, st.glyph, st.iconOnly = label, glyph, iconOnly
+		st.label, st.glyph, st.trailGlyph, st.iconOnly = label, glyph, trailGlyph, iconOnly
 		st.changedAt = now
 	}
 	st.fill, st.ink = fill, ink
@@ -119,18 +122,19 @@ func (a *ButtonAnims) visual(key, label, glyph string, fill, ink ColorF, iconOnl
 	p := float64(now.Sub(st.changedAt)) / float64(btnFadeDur)
 	if p >= 1 {
 		st.changedAt = time.Time{}
-		st.prevLabel, st.prevGlyph = "", ""
+		st.prevLabel, st.prevGlyph, st.prevTrailGlyph = "", "", ""
 		return btnVisual{p: 1, fill: fill, ink: ink}
 	}
 	t := float32(EaseOut(p))
 	return btnVisual{
-		p:            p,
-		prevLabel:    st.prevLabel,
-		prevGlyph:    st.prevGlyph,
-		prevIconOnly: st.prevIconOnly,
-		fill:         lerpColorF(st.prevFill, fill, t),
-		ink:          lerpColorF(st.prevInk, ink, t),
-		animating:    true,
+		p:              p,
+		prevLabel:      st.prevLabel,
+		prevGlyph:      st.prevGlyph,
+		prevTrailGlyph: st.prevTrailGlyph,
+		prevIconOnly:   st.prevIconOnly,
+		fill:           lerpColorF(st.prevFill, fill, t),
+		ink:            lerpColorF(st.prevInk, ink, t),
+		animating:      true,
 	}
 }
 

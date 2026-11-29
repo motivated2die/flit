@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 const (
@@ -74,7 +76,7 @@ func NewLibrary() *Library {
 // Library; corrupt files are preserved alongside a timestamped backup and
 // returned with an error.
 func LoadLibrary(path string) (*Library, error) {
-	b, err := os.ReadFile(path)
+	b, err := vault.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return NewLibrary(), nil
 	}
@@ -95,9 +97,6 @@ func LoadLibrary(path string) (*Library, error) {
 
 // Save writes lib atomically to path.
 func (l *Library) Save(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	if l.Version == 0 {
 		l.Version = 1
 	}
@@ -105,11 +104,7 @@ func (l *Library) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return vault.WriteFileAtomic(path, append(b, '\n'))
 }
 
 // ByID returns the Person with id, or nil.

@@ -5,16 +5,17 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"sync"
 	"unsafe"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // File reads an M4A or growing ADTS AAC file with sample-accurate random-access
 // seeking, decoding on demand via Windows' CLSID_CMSAACDecMFT.
 type File struct {
 	mu     sync.Mutex
-	f      *os.File
+	f      vault.AudioReader
 	Format Format
 	meta   Meta
 	isADTS bool
@@ -36,15 +37,11 @@ func Open(path string) (*File, error) {
 	if err := initMF(); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	f, err := vault.OpenAudioReader(path)
 	if err != nil {
 		return nil, err
 	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
+	size := f.Size()
 	var head [12]byte
 	n, _ := f.ReadAt(head[:], 0)
 	if n < 7 {
@@ -56,14 +53,14 @@ func Open(path string) (*File, error) {
 	var isADTS bool
 	var adtsAt int64
 	if n >= 8 && string(head[4:8]) == "ftyp" {
-		meta, err = ParseM4A(f, st.Size())
+		meta, err = ParseM4A(f, size)
 		if err != nil {
 			f.Close()
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	} else if head[0] == 0xFF && (head[1]&0xF6) == 0xF0 {
 		isADTS = true
-		sr, ch, next, frames := scanADTS(f, st.Size(), 0, nil)
+		sr, ch, next, frames := scanADTS(f, size, 0, nil)
 		if sr == 0 || ch == 0 {
 			f.Close()
 			return nil, fmt.Errorf("%s: %w: no valid ADTS frames", path, ErrFormat)
@@ -148,11 +145,14 @@ func (w *File) refreshADTS() {
 	if !w.isADTS {
 		return
 	}
-	st, err := w.f.Stat()
-	if err != nil || st.Size() <= w.adtsAt {
+	if err := w.f.Refresh(); err != nil {
 		return
 	}
-	_, _, next, frames := scanADTS(w.f, st.Size(), w.adtsAt, w.meta.Frames)
+	size := w.f.Size()
+	if size <= w.adtsAt {
+		return
+	}
+	_, _, next, frames := scanADTS(w.f, size, w.adtsAt, w.meta.Frames)
 	w.adtsAt = next
 	w.meta.Frames = frames
 	w.meta.TotalSamples = max(0, int64(len(frames))*aacFrameSamples-int64(w.meta.Priming))

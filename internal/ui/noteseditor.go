@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"strings"
 
@@ -38,6 +39,9 @@ type NotesEditor struct {
 	// Pinned marks the editor as currently popped out in the floating window:
 	// highlights the pin button and shows a 6-dot (3×2) drag handle beside it.
 	Pinned bool
+	// OnPasteImage hears Ctrl+V when the clipboard holds an image or image files
+	// instead of plain text.
+	OnPasteImage func(img image.Image, files []string)
 }
 
 // tool is a toolbar button.
@@ -586,8 +590,16 @@ func (n NotesEditor) Layout(c *Ctx, x, y, w float32) float32 {
 					ed.Cut()
 				}
 			case ctrl && vk == 'V':
+				var text string
 				if env.Clipboard != nil {
-					ed.Paste(env.Clipboard())
+					text = env.Clipboard()
+				}
+				if text != "" {
+					ed.Paste(text)
+				} else if n.OnPasteImage != nil && env.ClipboardImage != nil {
+					if img, files := env.ClipboardImage(); img != nil || len(files) > 0 {
+						n.OnPasteImage(img, files)
+					}
 				}
 			case ctrl && vk == 'Z' && !m.Shift:
 				ed.Undo()

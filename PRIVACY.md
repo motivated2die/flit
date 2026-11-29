@@ -4,7 +4,7 @@ flit records meetings, so what it does with them matters. In short: **everything
 
 ## What stays on your PC
 
-Recordings (your microphone and the meeting's audio, as separate tracks), transcripts, speaker names you give, optional local voiceprints (`people.json` and per-meeting `speaker_vectors.json` — compact numerical vectors only, never cropped audio clips), your settings and your calendar link are kept in `%LOCALAPPDATA%\flit`. Transcription runs on your processor with models stored in the same folder. Nothing of it is uploaded anywhere.
+Recordings (your microphone and the meeting's audio, as separate tracks), transcripts, notes, summaries, speaker names you give, optional local voiceprints (`people.json` and per-meeting `speaker_vectors.json` — compact numerical vectors only, never cropped audio clips), your settings and your calendar link are kept encrypted at rest in `%LOCALAPPDATA%\flit` using AES-256-GCM with a key protected by Windows DPAPI and your personal `FLIT-` recovery key. You can export an encrypted archive (`.zip`) in Settings and restore it on another PC with your recovery key. Transcription and summaries run locally on your PC with models stored in the same folder. Nothing of it is uploaded anywhere.
 
 The log (`debug.log` in that folder) never contains transcript text, meeting titles, speaker names, voiceprint vectors or the calendar link, and leaves out your Windows user name, your PC's name and e-mail addresses.
 

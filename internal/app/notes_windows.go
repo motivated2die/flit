@@ -1,6 +1,11 @@
 package app
 
 import (
+	"encoding/base64"
+	"fmt"
+	"html"
+	"image"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,6 +117,7 @@ func (a *App) dropNotes(id string) {
 		ns.timer.Stop()
 	}
 	delete(a.notes, id)
+	a.dropGallery(id)
 }
 
 // pinNotes pops recording s's notes out into the always-on-top floating panel
@@ -277,16 +283,25 @@ func (a *App) pinnedNotesNode() ui.Node {
 	}
 	id := s.Meta.ID
 	return ui.NotesEditor{
-		ID:          "float:" + id,
-		Ed:          ns.ed,
-		Placeholder: notesPlaceholder,
-		Focus:       focus,
-		Toolbar:     true,
-		Pinned:      true,
-		OnPin:       a.unpinNotes,
-		MinH:        140,
-		OnChange:    func() { a.notesChanged(id) },
+		ID:           "float:" + id,
+		Ed:           ns.ed,
+		Placeholder:  notesPlaceholder,
+		Focus:        focus,
+		Toolbar:      true,
+		Pinned:       true,
+		OnPin:        a.unpinNotes,
+		MinH:         140,
+		OnChange:     func() { a.notesChanged(id) },
+		OnPasteImage: func(img image.Image, files []string) { a.ingestImages(s, img, files) },
 	}
+}
+
+func (a *App) pinnedNotesFooter() ui.Node {
+	s := a.sessionForPasteTarget(true)
+	if s == nil {
+		return nil
+	}
+	return a.notesGalleryNode(s, false)
 }
 
 // openNotes shows s's page ready to type in (the notch's and Home's Notes
@@ -326,36 +341,226 @@ func (a *App) notesSection(s *session.Session, caption bool) []ui.Node {
 	if focus {
 		a.focusNotes = "" // asked for once
 	}
+	var gc *galleryCache
+	if a.vaultReady() {
+		gc = a.galleryFor(s)
+	}
+	imgCount := 0
+	if gc != nil {
+		imgCount = len(gc.images)
+	}
+	hasText := !ns.ed.Doc.Empty()
+
 	var right ui.Node
-	if !ns.ed.Doc.Empty() {
-		label, plainLabel := "Copy", "Copy as text"
-		if a.copied == "notes:md:"+id && time.Since(a.copiedAt) < copiedFor {
-			label = "Copied"
+	if hasText || imgCount > 0 {
+		key := "notes:copy:" + id
+		label, glyph := "Copy", ui.GlyphCopy
+		if a.copied == key && time.Since(a.copiedAt) < copiedFor {
+			label, glyph = "Copied", ui.GlyphCheck
 		}
-		if a.copied == "notes:text:"+id && time.Since(a.copiedAt) < copiedFor {
-			plainLabel = "Copied"
+		right = ui.MenuButton{
+			ID:         key,
+			Label:      label,
+			Glyph:      glyph,
+			Plain:      true,
+			Chevron:    true,
+			AlignRight: true,
+			Open:       a.notesCopyMenuOpen,
+			OnToggle: func() {
+				a.copyMenuOpen = false
+				a.notesCopyMenuOpen = !a.notesCopyMenuOpen
+				a.invalidate()
+			},
+			OnClose: func() {
+				a.notesCopyMenuOpen = false
+				a.invalidate()
+			},
+			Items: a.notesCopyMenuOptions(s, hasText, gc),
 		}
-		right = ui.HStack{Gap: 14, Right: true, Items: []ui.Node{
-			ui.Link{ID: "notes:text:" + id, Label: plainLabel, OnClick: func() { a.copyNotes(id, false) }},
-			ui.Link{ID: "notes:md:" + id, Glyph: ui.GlyphCopy, Label: label, OnClick: func() { a.copyNotes(id, true) }},
-		}}
 	}
 	minH := float32(120)
 	if !caption {
 		minH = 360
 	}
 	card := ui.Card{Items: []ui.Node{ui.NotesEditor{ID: "notes:" + id, Ed: ns.ed, Placeholder: notesPlaceholder,
-		Focus: focus, Toolbar: true, OnPin: func() { a.pinNotes(s) }, MinH: minH, OnChange: func() { a.notesChanged(id) }}}}
-	if !caption {
-		return []ui.Node{card}
+		Focus: focus, Toolbar: true, OnPin: func() { a.pinNotes(s) }, MinH: minH, OnChange: func() { a.notesChanged(id) },
+		OnPasteImage: func(img image.Image, files []string) { a.ingestImages(s, img, files) }}}}
+	var notesNode ui.Node = card
+	if gallery := a.notesGalleryNode(s, true); gallery != nil {
+		notesNode = ui.PeekStack{Top: card, Bottom: gallery}
 	}
-	return []ui.Node{ui.CaptionRow{Text: "Notes", Right: right}, card}
+	if !caption {
+		return []ui.Node{notesNode}
+	}
+	return []ui.Node{ui.CaptionRow{Text: "Notes", Right: right}, notesNode}
 }
 
 // copyNotes copies all of recording id's notes: Markdown (with HTML for
 // apps that paste formatting) or plain text.
 func (a *App) copyNotes(id string, markdown bool) {
 	a.copyNotesAs(id, markdown, "")
+}
+
+type portableNoteImage struct {
+	Meta session.NoteImage
+	JPEG []byte
+}
+
+func (a *App) notesCopyMenuOptions(s *session.Session, hasText bool, gc *galleryCache) []ui.MenuOption {
+	id := s.Meta.ID
+	key := "notes:copy:" + id
+	closeAndCopy := func(fn func()) func() {
+		return func() {
+			a.notesCopyMenuOpen = false
+			fn()
+		}
+	}
+	var items []ui.MenuOption
+	if hasText {
+		items = append(items,
+			ui.MenuOption{Label: "Notes", Heading: true},
+			ui.MenuOption{ID: "md", Glyph: ui.GlyphArticle, Label: "Markdown", Detail: "Rich text",
+				OnClick: closeAndCopy(func() { a.copyNotesAs(id, true, key) })},
+			ui.MenuOption{ID: "text", Glyph: ui.GlyphCopy, Label: "Plain text",
+				OnClick: closeAndCopy(func() { a.copyNotesAs(id, false, key) })},
+		)
+	}
+	if gc != nil && len(gc.images) > 0 {
+		if hasText {
+			items = append(items, ui.MenuOption{Divider: true})
+			items = append(items, ui.MenuOption{Label: "With images", Heading: true})
+		} else {
+			items = append(items, ui.MenuOption{Label: "Images", Heading: true})
+		}
+		richLabel := "Rich text with images"
+		if !hasText {
+			richLabel = "Images as rich HTML"
+		}
+		imgLabel := "Copy image"
+		if len(gc.images) > 1 {
+			imgLabel = "Copy latest image"
+		}
+		latestID := gc.images[len(gc.images)-1].ID
+		items = append(items,
+			ui.MenuOption{ID: "rich-images", Glyph: ui.GlyphNotes, Label: richLabel, Detail: "Word, OneNote",
+				OnClick: closeAndCopy(func() { a.copyNotesWithImages(s, false, key) })},
+			ui.MenuOption{ID: "md-images", Glyph: ui.GlyphArticle, Label: "Markdown with images", Detail: "Inline images",
+				OnClick: closeAndCopy(func() { a.copyNotesWithImages(s, true, key) })},
+			ui.MenuOption{ID: "image", Glyph: ui.GlyphCopy, Label: imgLabel, Detail: "PNG / bitmap",
+				OnClick: closeAndCopy(func() { a.copyGalleryImage(id, latestID, key) })},
+		)
+	}
+	return items
+}
+
+// buildNotesWithImages formats notes plus decrypted portable JPEG images as a
+// plain/Markdown string alongside an HTML fragment embedding data:image/jpeg URIs.
+func buildNotesWithImages(doc notes.Doc, imgs []portableNoteImage, inlineMD bool) (text, htmlFrag string) {
+	var hsb strings.Builder
+	hsb.WriteString(doc.HTML())
+	var msb strings.Builder
+	if inlineMD {
+		msb.WriteString(strings.TrimSuffix(doc.Markdown(), "\n"))
+	} else {
+		msb.WriteString(strings.TrimSuffix(doc.Plain(), "\n"))
+	}
+	count := 0
+	for _, im := range imgs {
+		if len(im.JPEG) == 0 {
+			continue
+		}
+		count++
+		alt := fmt.Sprintf("Note image %d", count)
+		var timeTag string
+		if im.Meta.HasTime {
+			timeTag = ui.Clock(im.Meta.MeetingAt)
+			alt += " (" + timeTag + ")"
+		}
+		uri := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(im.JPEG)
+
+		hsb.WriteString(`<figure><img src="`)
+		hsb.WriteString(uri)
+		hsb.WriteString(`" alt="`)
+		hsb.WriteString(html.EscapeString(alt))
+		hsb.WriteString(`" style="max-width:100%;height:auto;" />`)
+		if timeTag != "" {
+			hsb.WriteString(`<figcaption>`)
+			hsb.WriteString(html.EscapeString(timeTag))
+			hsb.WriteString(`</figcaption>`)
+		}
+		hsb.WriteString(`</figure>`)
+
+		if inlineMD {
+			if msb.Len() > 0 {
+				msb.WriteString("\n\n")
+			}
+			msb.WriteString("![")
+			msb.WriteString(alt)
+			msb.WriteString("](")
+			msb.WriteString(uri)
+			msb.WriteByte(')')
+		}
+	}
+	if !inlineMD && msb.Len() == 0 && count > 0 {
+		if count == 1 {
+			msb.WriteString("[1 image]")
+		} else {
+			fmt.Fprintf(&msb, "[%d images]", count)
+		}
+	}
+	return msb.String(), hsb.String()
+}
+
+// copyNotesWithImages decrypts all gallery images for s in memory and places the
+// notes together with portable inline images onto the clipboard.
+func (a *App) copyNotesWithImages(s *session.Session, inlineMD bool, key string) {
+	if s == nil || a.tray == nil {
+		return
+	}
+	id := s.Meta.ID
+	ns := a.notesFor(s)
+	if ns == nil {
+		return
+	}
+	docSnap := notes.Doc{Blocks: slices.Clone(ns.ed.Doc.Blocks)}
+	gc := a.galleryFor(s)
+	var metas []session.NoteImage
+	if gc != nil {
+		metas = slices.Clone(gc.images)
+	}
+	sessCopy := &session.Session{Dir: s.Dir, Meta: s.Meta}
+	hwnd := a.tray.Hwnd()
+	go func() {
+		imgs := make([]portableNoteImage, 0, len(metas))
+		for _, m := range metas {
+			jpg, err := sessCopy.ReadImageFullJPEG(m)
+			if err != nil {
+				logx.Printf("reading portable notes image %s/%s: %v", id, m.ID, err)
+				continue
+			}
+			imgs = append(imgs, portableNoteImage{Meta: m, JPEG: jpg})
+		}
+		text, frag := buildNotesWithImages(docSnap, imgs, inlineMD)
+		if err := ui.SetClipboardRich(hwnd, text, frag); err != nil {
+			logx.Printf("copying notes with images: %v", err)
+			return
+		}
+		if key == "" {
+			key = "notes:copy:" + id
+		}
+		if a.tray == nil {
+			return
+		}
+		a.tray.Post(func() {
+			a.copied, a.copiedAt = key, time.Now()
+			a.invalidate()
+			time.AfterFunc(copiedFor, func() {
+				if a.tray != nil {
+					a.tray.Post(a.invalidate)
+				}
+			})
+		})
+	}()
 }
 
 // copyNotesAs copies recording id's notes as Markdown (with HTML) or plain text

@@ -4,13 +4,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"os"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // File is a 16-bit PCM WAV file read in place, any frame at a time (for
 // playback, without loading an hour of audio into memory).
 type File struct {
-	f      *os.File
+	f      vault.AudioReader
 	Format Format
 	data   int64 // offset of the first sample
 	frames int64
@@ -19,7 +20,7 @@ type File struct {
 // Open opens a 16-bit PCM WAV file. A data chunk whose size runs past the
 // end of the file (a header that wasn't updated) ends at the file's end.
 func Open(path string) (*File, error) {
-	f, err := os.Open(path)
+	f, err := vault.OpenAudioReader(path)
 	if err != nil {
 		return nil, err
 	}
@@ -31,15 +32,12 @@ func Open(path string) (*File, error) {
 	return w, nil
 }
 
-func openFile(f *os.File) (*File, error) {
+func openFile(f vault.AudioReader) (*File, error) {
 	var riff [12]byte
-	if _, err := io.ReadFull(f, riff[:]); err != nil || string(riff[0:4]) != "RIFF" || string(riff[8:12]) != "WAVE" {
+	if _, err := io.ReadFull(io.NewSectionReader(f, 0, 12), riff[:]); err != nil || string(riff[0:4]) != "RIFF" || string(riff[8:12]) != "WAVE" {
 		return nil, fmt.Errorf("%w: not RIFF/WAVE", ErrFormat)
 	}
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
+	fileSize := f.Size()
 	var format Format
 	var tag uint16
 	bits := 0
@@ -71,8 +69,8 @@ func openFile(f *os.File) (*File, error) {
 			if tag != formatPCM || bits != 16 || format.Channels <= 0 || format.SampleRate <= 0 {
 				return nil, fmt.Errorf("%w: only 16-bit PCM (tag %d, %d bits)", ErrFormat, tag, bits)
 			}
-			if pos+size > st.Size() || size == 0 {
-				size = st.Size() - pos
+			if pos+size > fileSize || size == 0 {
+				size = fileSize - pos
 			}
 			frameBytes := int64(2 * format.Channels)
 			return &File{f: f, Format: format, data: pos, frames: size / frameBytes}, nil

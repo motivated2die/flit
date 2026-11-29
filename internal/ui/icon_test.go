@@ -45,8 +45,8 @@ func TestGlyphsAreIcons(t *testing.T) {
 		have[n] = true
 	}
 	for _, g := range []string{GlyphHome, GlyphHistory, GlyphSettings, GlyphFolder, GlyphCopy, GlyphMic, GlyphStop, GlyphRecord,
-		GlyphDocument, GlyphBack, GlyphChevron, GlyphRefresh, GlyphCheck, GlyphWarning, GlyphGlobe, GlyphEdit, GlyphCalendar,
-		GlyphMeeting, GlyphOpenLink, GlyphPlay, GlyphPause, GlyphDelete, GlyphArticle, GlyphSearch, GlyphPeople, GlyphPower,
+		GlyphDocument, GlyphBack, GlyphChevron, GlyphChevronLeft, GlyphRefresh, GlyphCheck, GlyphWarning, GlyphGlobe, GlyphEdit, GlyphCalendar,
+		GlyphMeeting, GlyphOpenLink, GlyphPlay, GlyphPause, GlyphDelete, GlyphDeleteFilled, GlyphArticle, GlyphSearch, GlyphPeople, GlyphPower,
 		GlyphUp, GlyphDown, glyphMinimize, glyphClose} {
 		if !have[g] {
 			t.Errorf("no icons/%s.svg", g)

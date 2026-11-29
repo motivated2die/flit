@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // Service keeps the meetings of a calendar feed up to date: it fetches the
@@ -371,7 +373,7 @@ func (s *Service) loadCache() {
 	if s.CacheFile == "" || s.url == "" {
 		return
 	}
-	b, err := os.ReadFile(s.CacheFile)
+	b, err := vault.ReadFile(s.CacheFile)
 	if err != nil {
 		return
 	}
@@ -396,8 +398,5 @@ func (s *Service) saveCache() {
 	if err != nil {
 		return
 	}
-	tmp := s.CacheFile + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, s.CacheFile)
-	}
+	_ = vault.WriteFileAtomic(s.CacheFile, b)
 }

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 func TestLoadMissingGivesDefaults(t *testing.T) {
@@ -96,5 +98,73 @@ func TestNameMigrationAndHelpers(t *testing.T) {
 	legacy := Config{YourName: "Ada Lovelace"}
 	if legacy.First() != "Ada" || legacy.Last() != "Lovelace" || strings.Join(legacy.NameParts(), ",") != "Ada,Lovelace" {
 		t.Errorf("legacy fallback: first=%q last=%q parts=%v", legacy.First(), legacy.Last(), legacy.NameParts())
+	}
+}
+
+func TestEncryptedSecretsSplitAndMigration(t *testing.T) {
+	dir := t.TempDir()
+
+	// Start with a legacy plaintext config.json containing secrets.
+	legacyCfg := Default()
+	legacyCfg.Language = "en"
+	legacyCfg.CalendarURL = "https://calendar.example/private-token.ics"
+	legacyCfg.FirstName = "Moritz"
+	legacyCfg.LastName = "Tester"
+	legacyCfg.Vocabulary = []string{"ProjectApollo", "SecretTerm"}
+	if err := Save(dir, legacyCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := vault.PrepareNew()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := p.Commit(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreg := vault.RegisterDir(dir, v)
+	defer func() {
+		unreg()
+		v.Close()
+	}()
+
+	// Load before secrets.json exists must still preserve legacy fields so Save migrates them.
+	loaded, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CalendarURL != legacyCfg.CalendarURL || loaded.FirstName != "Moritz" || len(loaded.Vocabulary) != 2 {
+		t.Fatalf("legacy load under vault: %+v", loaded)
+	}
+
+	// Saving under vault splits secrets into encrypted secrets.json and strips them from config.json.
+	if err := Save(dir, loaded); err != nil {
+		t.Fatal(err)
+	}
+	rawCfg, err := os.ReadFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"private-token.ics", "Moritz", "Tester", "ProjectApollo", "SecretTerm"} {
+		if strings.Contains(string(rawCfg), secret) {
+			t.Fatalf("config.json leaked %q:\n%s", secret, rawCfg)
+		}
+	}
+	if !vault.IsEncryptedFile(SecretsPath(dir)) {
+		t.Fatal("secrets.json is not encrypted")
+	}
+
+	// Clearing FirstName persists cleanly (secrets.json overrides empty config.json).
+	loaded.FirstName = ""
+	if err := Save(dir, loaded); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.FirstName != "" || reloaded.LastName != "Tester" || reloaded.CalendarURL != legacyCfg.CalendarURL {
+		t.Fatalf("reloaded mismatch: %+v", reloaded)
 	}
 }

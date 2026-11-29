@@ -34,7 +34,21 @@ func fakeInstall(t *testing.T) (programDir, dataDir string, blocker *exec.Cmd) {
 	src.Close()
 	dst.Close()
 	dataDir = filepath.Join(root, "flit")
-	for _, f := range []string{"config.json", "debug.log", "sessions/2026-11-22_1252/me.wav", "sessions/2026-11-22_1252/transcript.json", "models/parakeet-ultra/model.gguf", "engine/0.4.2/transcribe.dll"} {
+	for _, f := range []string{
+		"config.json",
+		"secrets.json",
+		"vault.json",
+		"vault.json.bak",
+		"people.json",
+		"calendar.json",
+		"debug.log",
+		"sessions/2026-11-22_1252/me.wav",
+		"sessions/2026-11-22_1252/transcript.json",
+		"models/parakeet-ultra/model.gguf",
+		"llm/b12633/llama-server.exe",
+		"speaker-engine/v2.0.3/sherpa.dll",
+		"engine/0.4.2/transcribe.dll",
+	} {
 		p := filepath.Join(dataDir, f)
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		os.WriteFile(p, []byte("x"), 0o644)
@@ -68,7 +82,7 @@ func TestUninstallDeletesEverything(t *testing.T) {
 	if !removableDataDir(dataDir) {
 		t.Fatal("the fake data folder isn't recognised as flit's")
 	}
-	if err := removeFiles(dataDir, true); err != nil {
+	if err := removeFiles(dataDir, uninstallAll); err != nil {
 		t.Fatal(err)
 	}
 	if blocker.ProcessState == nil {
@@ -84,11 +98,48 @@ func TestUninstallDeletesEverything(t *testing.T) {
 	}
 }
 
+// TestUninstallDeletesPersonalKeepsModels: "Delete personal data, keep models"
+// deletes all recordings, vault keys, secrets, people, calendar, and settings
+// while keeping downloaded models and runtimes so reinstalling skips downloads.
+func TestUninstallDeletesPersonalKeepsModels(t *testing.T) {
+	programDir, dataDir, _ := fakeInstall(t)
+	if err := removeFiles(dataDir, uninstallPersonalOnly); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(programDir, 15*time.Second) {
+		t.Fatal("the program folder is still there")
+	}
+	for _, gonePath := range []string{
+		"sessions",
+		"config.json",
+		"secrets.json",
+		"vault.json",
+		"vault.json.bak",
+		"people.json",
+		"calendar.json",
+		"debug.log",
+	} {
+		if !gone(filepath.Join(dataDir, gonePath), time.Second) {
+			t.Fatalf("%s was not deleted", gonePath)
+		}
+	}
+	for _, keptPath := range []string{
+		"models/parakeet-ultra/model.gguf",
+		"llm/b12633/llama-server.exe",
+		"speaker-engine/v2.0.3/sherpa.dll",
+		"engine/0.4.2/transcribe.dll",
+	} {
+		if _, err := os.Stat(filepath.Join(dataDir, keptPath)); err != nil {
+			t.Fatalf("%s went too: %v", keptPath, err)
+		}
+	}
+}
+
 // TestUninstallKeepsData: "Keep my recordings" removes the program, not
 // the data.
 func TestUninstallKeepsData(t *testing.T) {
 	programDir, dataDir, _ := fakeInstall(t)
-	if err := removeFiles(dataDir, false); err != nil {
+	if err := removeFiles(dataDir, uninstallKeep); err != nil {
 		t.Fatal(err)
 	}
 	if !gone(programDir, 15*time.Second) {

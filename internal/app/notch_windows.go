@@ -333,7 +333,7 @@ func (a *App) welcome(args []string) {
 			detail = "Getting the speech model ready in the background."
 		}
 		a.showMessage(title, detail, false)
-		if !a.cfg.SetupComplete {
+		if !a.cfg.SetupComplete || !a.vaultReady() {
 			a.openWindow()
 		}
 		return

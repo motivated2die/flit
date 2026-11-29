@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/motivated2die/flit/internal/audio/m4a"
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // State is where a session is in its life.
@@ -42,6 +43,7 @@ const (
 	SpeakerVectorsFile = "speaker_vectors.json" // extracted speaker embedding vectors (no audio)
 	NotesFile          = "notes.md"             // the user's notes (Markdown)
 	NotesTimesFile     = "notes.json"           // when each line of the notes was typed
+	ImagesFile         = "images.json"          // screenshots / images attached to notes
 	SummaryFile        = "summary.md"           // the summary written on request
 	SummaryInfoFile    = "summary.json"         // how it was written
 )
@@ -150,7 +152,7 @@ func Create(dataDir string, m Meta) (*Session, error) {
 
 // Load reads a session folder.
 func Load(dir string) (*Session, error) {
-	b, err := os.ReadFile(filepath.Join(dir, MetaFile))
+	b, err := vault.ReadFile(filepath.Join(dir, MetaFile))
 	if err != nil {
 		return nil, err
 	}
@@ -167,12 +169,7 @@ func (s *Session) Save() error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(s.Dir, MetaFile)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeAtomic(filepath.Join(s.Dir, MetaFile), append(b, '\n'))
 }
 
 // Path returns a file in the session folder.

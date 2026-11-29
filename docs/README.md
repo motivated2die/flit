@@ -39,7 +39,9 @@ flit is past research and being built (see the package table in [architecture/ov
    - [research/summary-pipeline.md](research/summary-pipeline.md): from transcript and the user's notes to notes: approaches, context, attention cues, prompts, evaluation (proposed)
    - [research/summary-prompting-and-eval.md](research/summary-prompting-and-eval.md): diagnosis of current summaries, reference prompt analysis, recent research, datasets and benchmark plan
    - [research/notes-editor.md](research/notes-editor.md): a small Markdown notes editor in flit's own UI (proposed)
+   - [architecture/notes-gallery.md](architecture/notes-gallery.md): encrypted screenshot/image gallery attached to notes with peeking strip and fullscreen lightbox
    - [research/call-app-names.md](research/call-app-names.md): naming speakers from what Teams, Zoom and Meet show (proposed)
+   - [research/encryption-at-rest.md](research/encryption-at-rest.md): default envelope encryption, Windows APIs, streaming AEAD, and archive portability
 5. The reference analyses: [Resound](references/resound.md), [Handy](references/handy.md), [AutoDoc](references/autodoc.md), [transcribe.cpp](references/transcribe-cpp.md), [Yogurt](references/yogurt.md), [anarlog](references/anarlog.md)
 6. Proposed designs, not built: [architecture/summaries.md](architecture/summaries.md), [architecture/speaker-names.md](architecture/speaker-names.md)
 

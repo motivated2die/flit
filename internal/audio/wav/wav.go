@@ -14,6 +14,8 @@ import (
 	"io"
 	"math"
 	"os"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 const (
@@ -31,7 +33,9 @@ type Format struct {
 
 // Writer writes 16-bit PCM to a file.
 type Writer struct {
+	path    string
 	f       *os.File
+	sw      vault.SyncWriteCloser
 	bw      *bufio.Writer
 	format  Format
 	samples int64 // interleaved samples written
@@ -43,11 +47,26 @@ func Create(path string, format Format) (*Writer, error) {
 	if format.SampleRate <= 0 || format.Channels <= 0 {
 		return nil, fmt.Errorf("wav: bad format %+v", format)
 	}
+	if vault.ForPath(path) != nil {
+		sw, err := vault.CreateStreamFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := sw.Write(header(format, 0)); err != nil {
+			sw.Close()
+			return nil, err
+		}
+		if err := sw.Sync(); err != nil {
+			sw.Close()
+			return nil, err
+		}
+		return &Writer{path: path, sw: sw, bw: bufio.NewWriterSize(sw, 64<<10), format: format}, nil
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		return nil, err
 	}
-	w := &Writer{f: f, bw: bufio.NewWriterSize(f, 64<<10), format: format}
+	w := &Writer{path: path, f: f, bw: bufio.NewWriterSize(f, 64<<10), format: format}
 	if _, err := f.Write(header(format, 0)); err != nil {
 		f.Close()
 		return nil, err
@@ -84,19 +103,69 @@ func (w *Writer) Sync() error {
 	if err := w.bw.Flush(); err != nil {
 		return err
 	}
+	if w.sw != nil {
+		return w.sw.Sync()
+	}
 	if _, err := w.f.WriteAt(header(w.format, w.samples*2), 0); err != nil {
 		return err
 	}
 	return w.f.Sync()
 }
 
-// Close syncs and closes the file.
+// Close syncs and closes the file. Encrypted stream WAVs are finalized into
+// O(1)-seekable chunked encrypted files with exact RIFF header sizes.
 func (w *Writer) Close() error {
 	err := w.Sync()
+	if w.sw != nil {
+		if cerr := w.sw.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+		return finalizeEncryptedWAV(w.path, w.format, w.samples*2)
+	}
 	if cerr := w.f.Close(); err == nil {
 		err = cerr
 	}
 	return err
+}
+
+func finalizeEncryptedWAV(path string, format Format, dataBytes int64) error {
+	src, err := vault.OpenAudioReader(path)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	dst, err := vault.CreateChunkedFile(tmp)
+	if err != nil {
+		src.Close()
+		return err
+	}
+	fail := func(e error) error {
+		src.Close()
+		dst.Close()
+		_ = os.Remove(tmp)
+		return e
+	}
+	if _, err := dst.Write(header(format, dataBytes)); err != nil {
+		return fail(err)
+	}
+	if sz := src.Size(); sz > headerSize {
+		if _, err := io.Copy(dst, io.NewSectionReader(src, headerSize, sz-headerSize)); err != nil {
+			return fail(err)
+		}
+	}
+	src.Close()
+	if err := dst.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := vault.WriteAtomicRenameRetry(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func header(f Format, dataBytes int64) []byte {
@@ -139,12 +208,12 @@ func (a Audio) Seconds() float64 { return float64(a.Frames()) / float64(a.Sample
 
 // ReadFile decodes a whole WAV file.
 func ReadFile(path string) (Audio, error) {
-	f, err := os.Open(path)
+	r, err := vault.OpenAudioReader(path)
 	if err != nil {
 		return Audio{}, err
 	}
-	defer f.Close()
-	return Read(bufio.NewReaderSize(f, 256<<10))
+	defer r.Close()
+	return Read(bufio.NewReaderSize(io.NewSectionReader(r, 0, r.Size()), 256<<10))
 }
 
 // ErrFormat means the file isn't a WAV this package reads.
@@ -197,7 +266,13 @@ func Read(r io.Reader) (Audio, error) {
 			if channels <= 0 || rate <= 0 {
 				return Audio{}, fmt.Errorf("%w: %d channels at %d Hz", ErrFormat, channels, rate)
 			}
-			data, err := io.ReadAll(io.LimitReader(r, size))
+			var data []byte
+			var err error
+			if size == 0 {
+				data, err = io.ReadAll(r)
+			} else {
+				data, err = io.ReadAll(io.LimitReader(r, size))
+			}
 			if err != nil {
 				return Audio{}, err
 			}

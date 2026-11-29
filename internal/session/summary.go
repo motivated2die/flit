@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/motivated2die/flit/internal/vault"
 )
 
 // SummaryInfo is how a recording's summary was written (summary.json):
@@ -41,14 +43,14 @@ func (s *Session) HasSummary() bool {
 // "" when there is none.
 func (s *Session) Summary() (string, SummaryInfo, error) {
 	var info SummaryInfo
-	b, err := os.ReadFile(s.Path(SummaryFile))
+	b, err := vault.ReadFile(s.Path(SummaryFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", info, nil
 	}
 	if err != nil {
 		return "", info, err
 	}
-	if ib, err := os.ReadFile(s.Path(SummaryInfoFile)); err == nil {
+	if ib, err := vault.ReadFile(s.Path(SummaryInfoFile)); err == nil {
 		json.Unmarshal(ib, &info)
 	}
 	return string(b), info, nil
