@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -401,5 +402,31 @@ func TestLiveScroll(t *testing.T) {
 		s := w.FrameStats()
 		t.Logf("%-12s %-8s frames %4d  cpu %v / %v / %v (median/p99/max)  paced %3d late %2d  period %v",
 			strings.SplitN(sc.page, ":", 2)[0], sc.input, s.Frames, s.CPU50.Round(10*time.Microsecond), s.CPU99.Round(10*time.Microsecond), s.CPUMax.Round(10*time.Microsecond), s.Paced, s.Late, s.Period.Round(10*time.Microsecond))
+	}
+}
+
+// TestShownNamesFollowChanges: what rows keep of the speakers' names
+// follows renaming a person, and naming a speaker in a meeting.
+func TestShownNamesFollowChanges(t *testing.T) {
+	a := perfApp(t, perfData{people: 4, sessions: 3, paras: 8})
+	s := a.sessions[0]
+	before := a.namedSpeakers(s)
+	if len(before) == 0 {
+		t.Fatal("no named speakers")
+	}
+	p := a.peopleLib().ByName(before[0])
+	if p == nil {
+		t.Fatalf("%q is no known person", before[0])
+	}
+	a.renameKnownPerson(p.ID, "Renamed Person")
+	if got := a.namedSpeakers(s); !slices.Contains(got, "Renamed Person") || slices.Contains(got, before[0]) {
+		t.Fatalf("after renaming %q: %v", before[0], got)
+	}
+	if !strings.Contains(a.shown(s).search, "Renamed Person") {
+		t.Fatalf("search names not updated: %q", a.shown(s).search)
+	}
+	a.rename(s, transcript.Them, 2, "Zelda")
+	if got := a.namedSpeakers(s); !slices.Contains(got, "Zelda") {
+		t.Fatalf("after naming a speaker: %v", got)
 	}
 }

@@ -157,7 +157,7 @@ func (a *App) meetingsByPerson() map[string][]personMeeting {
 		if s.Meta.State != session.Ready {
 			continue
 		}
-		n := s.Names()
+		n := s.NamesShared()           // only read
 		confirmed := map[string]bool{} // person → confirmed somewhere in s (false: only auto-tagged)
 		var order []string
 		for _, m := range n.Meta {

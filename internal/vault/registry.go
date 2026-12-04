@@ -17,7 +17,14 @@ type registeredDir struct {
 var (
 	regMu   sync.RWMutex
 	regDirs []registeredDir
+	regGen  atomic.Uint64 // bumped on every registration change
 )
+
+// RegistrationGeneration changes whenever a vault is registered or
+// unregistered: what was decrypted under one generation may be served
+// again from memory while it is unchanged, and must be checked with
+// ForPath (fail closed) once it changed.
+func RegistrationGeneration() uint64 { return regGen.Load() }
 
 // RegisterDir associates dataDir (and everything inside it) with v so storage,
 // audio, and config packages automatically encrypt writes and decrypt reads.
@@ -37,6 +44,7 @@ func RegisterDir(dataDir string, v *Vault) func() {
 	if !replaced {
 		regDirs = append(regDirs, registeredDir{norm: norm, v: v})
 	}
+	regGen.Add(1)
 	regMu.Unlock()
 
 	return func() {
@@ -45,6 +53,7 @@ func RegisterDir(dataDir string, v *Vault) func() {
 		for i := range regDirs {
 			if regDirs[i].norm == norm && regDirs[i].v == v {
 				regDirs = append(regDirs[:i], regDirs[i+1:]...)
+				regGen.Add(1)
 				return
 			}
 		}

@@ -378,6 +378,21 @@ func (s *Session) saveAndReformat() error {
 	return s.writeFormatted(segs, "")
 }
 
+// NamesShared is Names without the copy, for reading only: the kept
+// names themselves, which must not be changed (the window reads every
+// meeting's names on some pages' every frame).
+func (s *Session) NamesShared() transcript.Names {
+	path := s.Path(SpeakersFile)
+	if n, ok := cachedNames(path); ok {
+		return n
+	}
+	s.Names() // reads and keeps them
+	if n, ok := cachedNames(path); ok {
+		return n
+	}
+	return s.Names()
+}
+
 // Names reads the names the user gave the speakers (none: the defaults).
 // They are read from disk once and then kept (names.go): the window asks
 // for them on every frame. The result is the caller's to change.

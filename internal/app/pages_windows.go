@@ -9,6 +9,7 @@ import (
 
 	"github.com/motivated2die/flit/internal/logx"
 	"github.com/motivated2die/flit/internal/session"
+	"github.com/motivated2die/flit/internal/speakerid"
 	"github.com/motivated2die/flit/internal/sysinfo"
 	"github.com/motivated2die/flit/internal/transcript"
 	"github.com/motivated2die/flit/internal/ui"
@@ -386,7 +387,7 @@ func (a *App) searchSessions() ([]*session.Session, map[string]string) {
 	var found []*session.Session
 	snippets := map[string]string{}
 	for _, s := range a.listed() {
-		name := strings.ToLower(sessionTitle(s) + " " + sessionWhen(s) + " " + speakerSearchNames(a.sessionNames(s)))
+		name := strings.ToLower(sessionTitle(s) + " " + sessionWhen(s) + " " + a.shown(s).search)
 		var text string
 		if a.searchDeep && s.Meta.State == session.Ready {
 			text = a.lowerTranscript(s)
@@ -605,7 +606,35 @@ func (a *App) namedSpeakers(s *session.Session) []string {
 	if s.Meta.State != session.Ready {
 		return nil
 	}
+	return a.shown(s).named
+}
+
+// shownNamesOf is what a recording's row shows of its speakers' names,
+// kept while the names and the people library are unchanged (every row
+// resolved them on every frame).
+type shownNamesOf struct {
+	lib      *speakerid.Library
+	rev, gen uint64
+	named    []string // namedSpeakers
+	search   string   // speakerSearchNames
+}
+
+func (a *App) shown(s *session.Session) shownNamesOf {
+	lib, gen := a.peopleLib(), session.NamesGeneration()
+	if k, ok := a.shownNames[s.Meta.ID]; ok && k.lib == lib && k.rev == lib.Rev() && k.gen == gen {
+		return k
+	}
 	names := a.sessionNames(s)
+	k := shownNamesOf{lib: lib, rev: lib.Rev(), gen: gen, named: a.namedFrom(s, names), search: speakerSearchNames(names)}
+	if a.shownNames == nil {
+		a.shownNames = map[string]shownNamesOf{}
+	}
+	a.shownNames[s.Meta.ID] = k
+	return k
+}
+
+// namedFrom lists s's named speakers from its resolved names.
+func (a *App) namedFrom(s *session.Session, names transcript.Names) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(raw string) {
@@ -645,6 +674,20 @@ func (a *App) snippet(s *session.Session) string {
 	if s.Meta.State != session.Ready {
 		return ""
 	}
+	if t, ok := a.snippets[s.Meta.ID]; ok { // dropped with the paragraphs (forget)
+		return t
+	}
+	t := a.firstLine(s)
+	if a.snippets == nil {
+		a.snippets = map[string]string{}
+	}
+	a.snippets[s.Meta.ID] = t
+	return t
+}
+
+// firstLine is a recording's first paragraph, speaker first, cut at 160
+// characters.
+func (a *App) firstLine(s *session.Session) string {
 	paras := a.paragraphs(s)
 	if len(paras) == 0 {
 		return ""
@@ -989,14 +1032,8 @@ func (a *App) transcriptBlocks(s *session.Session) ui.Node {
 	// The search: every match in red, the one shown underlined too, and
 	// the page scrolled to it after typing or an arrow.
 	q := strings.TrimSpace(a.tsQuery)
-	found := make([][]int, len(paras))
-	total := 0
-	if q != "" {
-		for i, p := range paras {
-			found[i] = findFold(p.Text, q)
-			total += len(found[i])
-		}
-	}
+	tb := a.transcriptBits(paras, q)
+	found, total := tb.found, tb.total
 	if total > 0 {
 		a.tsIndex = (a.tsIndex%total + total) % total
 	}
@@ -1004,7 +1041,8 @@ func (a *App) transcriptBlocks(s *session.Session) ui.Node {
 	var blocks []ui.Node
 	for i, p := range paras {
 		p := p
-		b := ui.TranscriptBlock{ID: fmt.Sprintf("para:%d", i), Speaker: p.Speaker, Time: transcript.Clock(p.Start), Text: p.Text,
+		key := tb.ids[i]
+		b := ui.TranscriptBlock{ID: key, Speaker: p.Speaker, Time: tb.times[i], Text: p.Text,
 			Me: p.Track == transcript.Me, Current: i == current}
 		for _, at := range found[i] {
 			shown := n == a.tsIndex
@@ -1014,7 +1052,6 @@ func (a *App) transcriptBlocks(s *session.Session) ui.Node {
 			}
 			n++
 		}
-		key := fmt.Sprintf("para:%d", i)
 		if audio {
 			b.OnPlay = func() { a.toggleSection(s, p, key) }
 			b.Playing = a.sectionPlaying(s, key)
@@ -1025,6 +1062,41 @@ func (a *App) transcriptBlocks(s *session.Session) ui.Node {
 	}
 	a.tsJump = false
 	return ui.CornerCard{Corner: a.transcriptSearch(q, total), Sticky: q != "", Gap: 2, Items: blocks}
+}
+
+// transcriptBitsOf is what transcriptBlocks works out from a transcript's
+// paragraphs on every frame, kept while they and the search are the same:
+// the blocks' IDs and times, and the search's matches (lower-casing every
+// paragraph for each frame of scrolling to a result).
+type transcriptBitsOf struct {
+	paras      []transcript.Paragraph // the slice they are of (paraCache's)
+	q          string
+	searched   bool // found and total are for q
+	ids, times []string
+	found      [][]int
+	total      int
+}
+
+func (a *App) transcriptBits(paras []transcript.Paragraph, q string) *transcriptBitsOf {
+	tb := &a.tsBits
+	same := len(tb.paras) == len(paras) && len(paras) > 0 && &tb.paras[0] == &paras[0]
+	if !same {
+		*tb = transcriptBitsOf{paras: paras}
+		tb.ids, tb.times = make([]string, len(paras)), make([]string, len(paras))
+		for i, p := range paras {
+			tb.ids[i], tb.times[i] = fmt.Sprintf("para:%d", i), transcript.Clock(p.Start)
+		}
+	}
+	if !tb.searched || tb.q != q {
+		tb.q, tb.searched, tb.found, tb.total = q, true, make([][]int, len(paras)), 0
+		if q != "" {
+			for i, p := range paras {
+				tb.found[i] = findFold(p.Text, q)
+				tb.total += len(tb.found[i])
+			}
+		}
+	}
+	return tb
 }
 
 // transcriptSearch is the search in the transcript's top right corner:

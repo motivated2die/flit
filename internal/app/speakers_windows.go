@@ -57,7 +57,7 @@ func (a *App) speakerModelID() string {
 // through the live People library, so renames appear immediately everywhere.
 func (a *App) sessionNames(s *session.Session) transcript.Names {
 	lib := a.peopleLib()
-	return s.Names().Resolve(func(id string) (string, bool) {
+	return s.NamesShared().Resolve(func(id string) (string, bool) { // Resolve copies what it returns
 		p := lib.ByID(id)
 		if p == nil {
 			return "", false
@@ -137,6 +137,8 @@ func (a *App) speakers(s *session.Session) []transcript.SpeakerSummary {
 
 // forget drops what is cached of a session's transcript.
 func (a *App) forget(s *session.Session) {
+	delete(a.snippets, s.Meta.ID)
+	delete(a.shownNames, s.Meta.ID)
 	delete(a.previews, s.Meta.ID)
 	delete(a.wordCounts, s.Meta.ID)
 	delete(a.hasAudioMap, s.Meta.ID)

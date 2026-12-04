@@ -141,15 +141,16 @@ func (n Names) Clone() Names {
 
 // Resolve returns a copy of n whose known person IDs and candidate names are
 // updated from lookup, so renaming a person retroactively updates all meetings.
+// It never changes n (callers resolve names kept in memory).
 func (n Names) Resolve(lookup func(personID string) (string, bool)) Names {
 	out := n
-	if len(n.MeSpeakers) > 0 {
+	if n.MeSpeakers != nil { // also an empty one: SetSlot below may add to it
 		out.MeSpeakers = make(map[int]string, len(n.MeSpeakers))
 		for k, v := range n.MeSpeakers {
 			out.MeSpeakers[k] = v
 		}
 	}
-	if len(n.Speakers) > 0 {
+	if n.Speakers != nil {
 		out.Speakers = make(map[int]string, len(n.Speakers))
 		for k, v := range n.Speakers {
 			out.Speakers[k] = v

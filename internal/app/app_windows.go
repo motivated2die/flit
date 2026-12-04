@@ -152,6 +152,11 @@ type App struct {
 	autoToken int
 	confirmAt time.Time
 	paraCache map[string][]transcript.Paragraph
+	// snippets are rows' first lines (dropped with paraCache); shownNames
+	// what rows show of the speakers' names (namedSpeakers).
+	snippets   map[string]string
+	shownNames map[string]shownNamesOf
+	tsBits     transcriptBitsOf // the shown transcript's IDs, times and matches
 	// notes are the recordings' notes being edited (notes_windows.go);
 	// focusNotes asks the next layout to give that recording's editor the
 	// keyboard.

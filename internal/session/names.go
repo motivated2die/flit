@@ -29,7 +29,26 @@ var names struct {
 type keptNames struct {
 	n     transcript.Names
 	stamp fileStamp
-	vault bool // read or written with a vault: kept only while one is registered
+	vault vaultCheck
+}
+
+// vaultCheck is whether bytes were read with a vault, and the registry's
+// generation then: they are served from memory only while a vault is
+// still registered for the file (fail closed, as reading would), which
+// needs a look at the registry only after a registration changed.
+type vaultCheck struct {
+	needed bool
+	gen    uint64
+}
+
+func vaultCheckFor(path string) vaultCheck {
+	gen := vault.RegistrationGeneration()
+	return vaultCheck{vault.ForPath(path) != nil, gen}
+}
+
+// ok reports whether bytes kept for path may be served now.
+func (c vaultCheck) ok(path string) bool {
+	return !c.needed || c.gen == vault.RegistrationGeneration() || vault.ForPath(path) != nil
 }
 
 // fileStamp is a file's modification time and size (zero: no file).
@@ -52,11 +71,16 @@ func cachedNames(path string) (transcript.Names, bool) {
 	names.Lock()
 	defer names.Unlock()
 	k, ok := names.byPath[path]
-	if ok && k.vault && vault.ForPath(path) == nil {
+	if ok && !k.vault.ok(path) {
 		return transcript.Names{}, false // locked: fail closed, as reading would
 	}
 	return k.n, ok
 }
+
+// NamesGeneration changes whenever any session's kept names may have
+// changed (written, forgotten, found changed on disk): what is worked out
+// from names can be kept while it is unchanged.
+func NamesGeneration() uint64 { return namesGeneration() }
 
 // namesGeneration is the generation a read starts in.
 func namesGeneration() uint64 {
@@ -76,7 +100,7 @@ func keepNames(path string, n transcript.Names, stamp fileStamp, gen uint64) {
 	if names.byPath == nil {
 		names.byPath = map[string]keptNames{}
 	}
-	names.byPath[path] = keptNames{n, stamp, vault.ForPath(path) != nil}
+	names.byPath[path] = keptNames{n, stamp, vaultCheckFor(path)}
 }
 
 // forgetNames drops path's kept copy and returns the new generation.
@@ -132,7 +156,7 @@ var metas struct {
 type keptMeta struct {
 	b     []byte
 	stamp fileStamp
-	vault bool // read with a vault: kept only while one is registered
+	vault vaultCheck
 }
 
 // readMeta reads path's bytes, from what is kept while the file's stamp is
@@ -142,7 +166,7 @@ func readMeta(path string) ([]byte, error) {
 	metas.Lock()
 	k, ok := metas.byPath[path]
 	metas.Unlock()
-	if ok && stamp != (fileStamp{}) && k.stamp == stamp && (!k.vault || vault.ForPath(path) != nil) {
+	if ok && stamp != (fileStamp{}) && k.stamp == stamp && k.vault.ok(path) {
 		return k.b, nil
 	}
 	b, err := vault.ReadFile(path)
@@ -153,7 +177,7 @@ func readMeta(path string) ([]byte, error) {
 	if metas.byPath == nil {
 		metas.byPath = map[string]keptMeta{}
 	}
-	metas.byPath[path] = keptMeta{b, stamp, vault.ForPath(path) != nil}
+	metas.byPath[path] = keptMeta{b, stamp, vaultCheckFor(path)}
 	metas.Unlock()
 	return b, nil
 }
