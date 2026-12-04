@@ -100,6 +100,11 @@ go test ./...
 - `internal/engine/tcpp` runs the real DLL with the test models; it skips without them.
 - `FLIT_RENDER_DIR=<folder> go test ./internal/ui ./internal/app` saves the tray icons, every notch state and every window page (with sample sessions) as PNGs to look at.
 - `FLIT_LIVE_AUDIO=1 go test ./internal/capture -run Live -v` uses the real audio devices: plays a quiet tone (-30 dB) and checks endpoint loopback, process loopback (own process heard, another's not), the mic, and two aligned tracks. Opt-in, since it makes a sound and opens the microphone. `FLIT_LIVE_AUDIO=1 go test ./internal/playback -run Live` plays two quiet tones for about three seconds and checks the player's position, pause, resume and clips.
+- The window's speed ([research/window-rendering.md](research/window-rendering.md#results-2026-12-04)):
+  - `go test ./internal/app -run '^$' -bench 'Frame|Navigate' -benchtime 100x -benchmem` builds a mock data folder (40 people, 120 encrypted meetings, a 400-paragraph transcript). `BenchmarkFrame` scrolls Home, People, Meetings and a recording's page, with and without a search. It reports Build, layout, drawing and EndDraw per frame, on a hidden window's hardware target (`gpu`) and the software target (`cpu`), with the p99 and maximum. `BenchmarkNavigate` switches page every frame. `FLIT_BENCH_SLOW=<ms>` logs the phases of slower frames.
+  - `FLIT_UI_LIVE=1 go test ./internal/app -run TestLiveScroll -v` shows a real window and scrolls those pages with posted wheel and touchpad messages. It reports the window's own frame statistics. Opt-in, since it opens a window.
+  - `TestFramesReadNothingFromDisk` (part of `go test ./...`) fails if a page's frames read a file once it has been shown.
+  - In the app, the Debug page's "Window frames" line shows the same statistics for the last 240 frames.
 - `FLIT_LIVE_DETECT=1 go test ./internal/detect -run Snapshot -v` prints which processes hold a microphone and which meetings that makes: the way to check a meeting app's behaviour during a real call.
 
 ## Release build
