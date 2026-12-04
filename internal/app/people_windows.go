@@ -146,26 +146,32 @@ func (a *App) deleteAllPeople() {
 // personMeetings returns ready meetings in which personID is either
 // user-confirmed or high-confidence auto-tagged (suggestions are excluded).
 func (a *App) personMeetings(personID string) []personMeeting {
-	var out []personMeeting
+	return a.meetingsByPerson()[personID]
+}
+
+// meetingsByPerson is personMeetings for everyone at once, in one pass over
+// the meetings (the People page needs every person's on every frame).
+func (a *App) meetingsByPerson() map[string][]personMeeting {
+	out := map[string][]personMeeting{}
 	for _, s := range a.sessions {
 		if s.Meta.State != session.Ready {
 			continue
 		}
 		n := s.Names()
-		var confirmed, auto bool
+		confirmed := map[string]bool{} // person → confirmed somewhere in s (false: only auto-tagged)
+		var order []string
 		for _, m := range n.Meta {
-			if m.PersonID != personID {
+			if m.PersonID == "" || (!m.Confirmed && !m.AutoTagged) {
 				continue
 			}
-			if m.Confirmed {
-				confirmed = true
+			c, seen := confirmed[m.PersonID]
+			if !seen {
+				order = append(order, m.PersonID)
 			}
-			if m.AutoTagged {
-				auto = true
-			}
+			confirmed[m.PersonID] = c || m.Confirmed
 		}
-		if confirmed || auto {
-			out = append(out, personMeeting{s: s, autoTagged: !confirmed && auto})
+		for _, id := range order {
+			out[id] = append(out[id], personMeeting{s: s, autoTagged: !confirmed[id]})
 		}
 	}
 	return out
@@ -226,11 +232,15 @@ func (a *App) filteredPeople() []speakerid.Person {
 		}
 		out = append(out, p)
 	}
+	lower := make(map[string]string, len(out))
+	for _, p := range out {
+		lower[p.ID] = strings.ToLower(p.Name)
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].IsMe != out[j].IsMe {
 			return out[i].IsMe
 		}
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		return lower[out[i].ID] < lower[out[j].ID]
 	})
 	return out
 }
@@ -389,9 +399,10 @@ func (a *App) peoplePage() ui.Node {
 		return ui.VStack{Gap: 12, Items: items}
 	}
 
+	byPerson := a.meetingsByPerson()
 	for _, p := range people {
 		p := p
-		meetings := a.personMeetings(p.ID)
+		meetings := byPerson[p.ID]
 		expanded := a.expandedPeople[p.ID]
 		items = append(items, a.personCard(p, meetings, expanded))
 	}

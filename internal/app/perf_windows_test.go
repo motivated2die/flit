@@ -206,6 +206,33 @@ func BenchmarkFrame(b *testing.B) {
 	}
 }
 
+// TestFramesReadNothingFromDisk: once a page has been shown, its frames
+// (each wheel step, hover change and animation frame rebuilds it) read no
+// files. A read costs about 80 µs with decryption; a 120 Hz frame has 8.3 ms.
+func TestFramesReadNothingFromDisk(t *testing.T) {
+	a := perfApp(t, perfData{people: 6, sessions: 8, paras: 40, encrypt: true})
+	m, err := ui.D2DMetrics()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, sc := range perfScenes(a) {
+		a.page, a.peopleSearch, a.search, a.tsQuery = pageHome, "", "", ""
+		sc.setup(a)
+		lay := func() {
+			c := ui.NewCtx(1, m, time.Now(), "", "", nil)
+			frameOf(a).Layout(c, 960, 660)
+		}
+		lay() // the first frame may load what the page shows
+		before := vault.ReadFileCalls()
+		for i := 0; i < 3; i++ {
+			lay()
+		}
+		if n := vault.ReadFileCalls() - before; n != 0 {
+			t.Errorf("%s: 3 frames read %d files", sc.name, n)
+		}
+	}
+}
+
 // TestPerfAppData checks the mock data looks like a real folder's: every
 // meeting has its people, and they are found from the People page.
 func TestPerfAppData(t *testing.T) {

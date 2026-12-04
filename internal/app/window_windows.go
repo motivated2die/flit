@@ -182,6 +182,7 @@ func (a *App) navigateBack() {
 // reloadSessions re-reads the session list (on navigation and events, not
 // on every repaint).
 func (a *App) reloadSessions() {
+	session.ForgetNames() // the folders may have changed outside saveNames (an import)
 	a.sessions = session.List(a.dataDir)
 	a.storage = dirSize(session.Root(a.dataDir))
 	clear(a.wordCounts)

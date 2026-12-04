@@ -143,6 +143,7 @@ func Create(dataDir string, m Meta) (*Session, error) {
 		return nil, err
 	}
 	m.ID = filepath.Base(dir)
+	forgetNames(filepath.Join(dir, SpeakersFile)) // a folder of that name may have been deleted before
 	if m.State == "" {
 		m.State = Recording
 	}

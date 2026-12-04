@@ -555,6 +555,7 @@ func (a *App) shutdown() {
 		a.vault.Close()
 		a.vault = nil
 	}
+	session.ForgetNames() // no decrypted names outlive the vault
 }
 
 func openFolder(dir string) {
