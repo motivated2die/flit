@@ -1,0 +1,231 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/motivated2die/flit/internal/config"
+	"github.com/motivated2die/flit/internal/session"
+	"github.com/motivated2die/flit/internal/speakerid"
+	"github.com/motivated2die/flit/internal/transcript"
+	"github.com/motivated2die/flit/internal/ui"
+	"github.com/motivated2die/flit/internal/vault"
+)
+
+// Frame benchmarks: the window's work per frame (Build, layout, paint) on
+// pages with a lot in them, with mock data like a real data folder's
+// (encrypted at rest, people tagged across meetings, a long transcript).
+//
+//	go test ./internal/app -run '^$' -bench Frame -benchtime 50x
+//
+// Results and how to read them: docs/research/window-rendering.md.
+
+// perfData sizes a mock data folder.
+type perfData struct {
+	people, sessions int
+	paras            int // paragraphs in the long transcript (the newest session)
+	encrypt          bool
+}
+
+var perfFirst = []string{"Anna", "Ben", "Clara", "David", "Elena", "Felix", "Greta", "Hannes", "Ida", "Jonas", "Klara", "Lukas", "Mia", "Noah", "Olivia", "Paul", "Rosa", "Simon", "Tara", "Viktor"}
+var perfLast = []string{"Schmidt", "Weber", "Fischer", "Wagner", "Becker", "Hoffmann", "Koch", "Richter", "Klein", "Wolf", "Neumann", "Braun"}
+var perfWords = strings.Fields("we should look at the release plan again because the installer still has two open points and the numbers from last week look good for friday " +
+	"I think the customer wants a clear answer on pricing before the next review so let us prepare a short summary with the risks and what we need from them " +
+	"the team agreed to move the migration to next sprint while support keeps an eye on the tickets that came in after the update")
+
+// perfSentence is n words of plausible meeting talk.
+func perfSentence(r *rand.Rand, n int) string {
+	w := make([]string, n)
+	for i := range w {
+		w[i] = perfWords[r.Intn(len(perfWords))]
+	}
+	s := strings.Join(w, " ")
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// perfApp makes an App over a mock data folder: d.people known people with
+// a voiceprint each, d.sessions ready meetings each with three named remote
+// speakers tagged to people (confirmed), the newest with a d.paras-paragraph
+// transcript and the rest with 30.
+func perfApp(tb testing.TB, d perfData) *App {
+	tb.Helper()
+	dir := tb.TempDir()
+	if d.encrypt {
+		p, err := vault.PrepareNew()
+		if err != nil {
+			tb.Fatal(err)
+		}
+		v, err := p.Commit(dir)
+		if err != nil {
+			tb.Skipf("no vault here: %v", err)
+		}
+		unreg := vault.RegisterDir(dir, v)
+		tb.Cleanup(func() { unreg(); v.Close() })
+	}
+	a := &App{dataDir: dir, cfg: config.Default(), dismissed: map[string]bool{}, previews: map[string]string{}, page: pageHome}
+	a.cfg.SetupComplete = true
+	a.cfg.SpeakerVoices = true
+	r := rand.New(rand.NewSource(1))
+
+	lib := speakerid.NewLibrary()
+	var ids []string
+	for i := 0; len(ids) < d.people; i++ {
+		name := perfFirst[i%len(perfFirst)] + " " + perfLast[(i/len(perfFirst)+i)%len(perfLast)]
+		if i >= len(perfFirst)*len(perfLast) {
+			name += fmt.Sprintf(" %d", i)
+		}
+		p, err := lib.AddPerson(name, false)
+		if err != nil {
+			continue
+		}
+		p.Fingerprints = []speakerid.Fingerprint{{ID: fmt.Sprintf("fp%d", i), ModelID: "m", Vector: make([]float32, 192), SpeechSec: 42, CreatedAt: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}}
+		ids = append(ids, p.ID)
+	}
+	a.people = lib
+	a.savePeople()
+
+	start := time.Date(2026, 11, 30, 9, 0, 0, 0, time.Local)
+	for i := 0; i < d.sessions; i++ {
+		paras := 30
+		if i == 0 {
+			paras = d.paras
+		}
+		at := start.Add(-time.Duration(i) * 26 * time.Hour)
+		m := session.Meta{Provider: "teams", Title: fmt.Sprintf("Weekly sync %d", i+1), Language: "en", Started: at, Ended: at.Add(time.Duration(paras) * 20 * time.Second), State: session.Ready, Speakers: 3}
+		s, err := session.Create(dir, m)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		var segs []transcript.Segment
+		for k := 0; k < paras; k++ {
+			seg := transcript.Segment{Start: time.Duration(k) * 20 * time.Second, End: time.Duration(k)*20*time.Second + 15*time.Second, Text: perfSentence(r, 25+r.Intn(30))}
+			if k%4 == 0 {
+				seg.Track = transcript.Me
+			} else {
+				seg.Track, seg.Speaker = transcript.Them, k%4
+			}
+			segs = append(segs, seg)
+		}
+		b, _ := json.Marshal(session.Result{Segments: segs})
+		if err := vault.WriteFileAtomic(s.Path(session.TranscriptJSON), b); err != nil {
+			tb.Fatal(err)
+		}
+		n := transcript.Names{Speakers: map[int]string{}, Meta: map[string]transcript.SpeakerMeta{}}
+		for k := 1; k <= 3 && len(ids) > 0; k++ {
+			pid := ids[(i*3+k)%len(ids)]
+			n.Speakers[k] = lib.ByID(pid).Name
+			n.Meta[transcript.SlotKey(transcript.Them, k)] = transcript.SpeakerMeta{PersonID: pid, Confirmed: true}
+		}
+		if err := s.SetNames(n); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	a.reloadSessions()
+	return a
+}
+
+// perfScene is a page as the user would have it.
+type perfScene struct {
+	name  string
+	setup func(a *App)
+}
+
+func perfScenes(a *App) []perfScene {
+	long := a.sessions[0].Meta.ID
+	return []perfScene{
+		{"home", func(a *App) { a.page = pageHome }},
+		{"people", func(a *App) { a.page = pagePeople }},
+		{"people-search", func(a *App) { a.page, a.peopleSearch = pagePeople, "an" }},
+		{"recordings", func(a *App) { a.page = pageRecordings }},
+		{"recordings-search", func(a *App) { a.page, a.search = pageRecordings, "anna" }},
+		{"session", func(a *App) { a.page = pageSession + long }},
+		{"session-search", func(a *App) { a.page, a.tsQuery = pageSession+long, "release" }},
+	}
+}
+
+// frameOf builds a's frame as the main window does.
+func frameOf(a *App) ui.Frame {
+	f := a.frame()
+	f.Caption = true
+	return f
+}
+
+// BenchmarkFrame scrolls each page 40 px a frame (wrapping at its end), as
+// a wheel turn does, and reports Build, layout and paint per frame. It runs
+// at 960×660 at 150% (a common laptop) over 40 people and 120 encrypted
+// meetings, the newest 400 paragraphs long.
+func BenchmarkFrame(b *testing.B) {
+	a := perfApp(b, perfData{people: 40, sessions: 120, paras: 400, encrypt: true})
+	for _, sc := range perfScenes(a) {
+		b.Run(sc.name, func(b *testing.B) {
+			a.page, a.peopleSearch, a.search, a.tsQuery = pageHome, "", "", ""
+			sc.setup(a)
+			fb, err := ui.NewFrameBench(1440, 990, 1.5)
+			if err != nil {
+				b.Skip(err)
+			}
+			defer fb.Free()
+			id := ui.FrameScrollID(a.page)
+			var build, layout, paint time.Duration
+			var worst time.Duration
+			frame := func() {
+				t0 := time.Now()
+				f := frameOf(a)
+				bt := time.Since(t0)
+				ft, c, err := fb.Frame(f, time.Now())
+				if err != nil {
+					b.Fatal(err)
+				}
+				build, layout, paint = build+bt, layout+ft.Layout, paint+ft.Paint
+				worst = max(worst, bt+ft.Layout+ft.Paint)
+				if m := ui.MaxScroll(c, id); m > 0 {
+					fb.Scroll[id] += 60 // 40 logical px at 150%
+					if fb.Scroll[id] > m {
+						fb.Scroll[id] = 0
+					}
+				}
+			}
+			frame() // caches warm, as after the page's first frame
+			build, layout, paint, worst = 0, 0, 0, 0
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				frame()
+			}
+			n := float64(b.N)
+			b.ReportMetric(float64(build.Microseconds())/n/1000, "build-ms")
+			b.ReportMetric(float64(layout.Microseconds())/n/1000, "layout-ms")
+			b.ReportMetric(float64(paint.Microseconds())/n/1000, "paint-ms")
+			b.ReportMetric(float64(worst.Microseconds())/1000, "worst-ms")
+		})
+	}
+}
+
+// TestPerfAppData checks the mock data looks like a real folder's: every
+// meeting has its people, and they are found from the People page.
+func TestPerfAppData(t *testing.T) {
+	a := perfApp(t, perfData{people: 5, sessions: 6, paras: 12, encrypt: true})
+	if len(a.sessions) != 6 || len(a.peopleLib().People) != 5 {
+		t.Fatalf("got %d sessions, %d people", len(a.sessions), len(a.peopleLib().People))
+	}
+	raw, err := os.ReadFile(a.sessions[0].Path(session.SpeakersFile))
+	if err != nil || !vault.IsEncryptedHeader(raw) {
+		t.Fatalf("speakers.json not encrypted: %v", err)
+	}
+	var total int
+	var counts []int
+	for _, p := range a.peopleLib().People {
+		n := len(a.personMeetings(p.ID))
+		counts = append(counts, n)
+		total += n
+	}
+	sort.Ints(counts)
+	if total != 6*3 || counts[0] == 0 {
+		t.Fatalf("meetings per person %v (total %d), want 18 spread over everyone", counts, total)
+	}
+}

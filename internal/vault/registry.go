@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -87,11 +88,20 @@ func normalizePath(p string) string {
 	return strings.ToLower(p)
 }
 
+// readCalls counts ReadFile calls (ReadFileCalls).
+var readCalls atomic.Uint64
+
+// ReadFileCalls is how many times ReadFile has been called in this process:
+// tests check with it that the window's frames read nothing from disk once
+// a page has been shown.
+func ReadFileCalls() uint64 { return readCalls.Load() }
+
 // ReadFile reads path, transparently decrypting FLIT-encrypted files using the
 // registered Vault for path. If the file is encrypted and no Vault is registered
 // for path, ReadFile fails closed with ErrVaultLocked. Plaintext files pass
 // through unchanged when unencrypted.
 func ReadFile(path string) ([]byte, error) {
+	readCalls.Add(1)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
