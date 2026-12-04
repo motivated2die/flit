@@ -329,17 +329,13 @@ func (b BrandLink) Layout(c *Ctx, x, y, w float32) float32 {
 	r := RectF{x, y, x + w, y + h}
 	s := c.Px(20)
 	fx, fy := x+c.Px(8), y+(h-s)/2
-	fill, cuts := FeatherPolys(s, fx, fy)
 	tx := fx + s + c.Px(10)
 	hover := c.Hover == b.ID
 	c.Draw(func(cv Canvas) {
 		if hover {
 			cv.RoundRect(r, c.Px(8), col(ColCardHover))
 		}
-		cv.Polygons(fill, col(ColText))
-		if len(cuts) > 0 {
-			cv.Polygons(cuts, col(ColSidebar))
-		}
+		DrawFeather(cv, s, fx, fy, col(ColText))
 		cv.Text("flit", RectF{tx, y + c.Px(3), x + w, y + c.Px(21)}, c.F(fontBodySemi), col(ColText))
 		dc := col(ColMuted)
 		if hover {

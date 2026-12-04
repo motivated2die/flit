@@ -43,9 +43,12 @@ type host struct {
 	dragStartX, dragStartY float32
 	dragGrab, grabbing     bool
 	last                   *Ctx
+	stats                  frameStats
+	inputFrame             bool // input moved the page: paint at the next refresh
+	auto                   autoscroll
 	ticking                bool
 	vsync                  vsyncPacer
-	vsyncMask              uint8
+	vsyncMask              uint16
 	selScrollTick          time.Time
 	// The text selection (nil: none), and whether the button is down
 	// making it; ibeam: the hovered hit is selectable text.
@@ -220,6 +223,8 @@ func (h *host) paint() {
 	if cw <= 0 || ch <= 0 || h.layout == nil {
 		return
 	}
+	t0 := qpcNow()
+	defer func() { h.stats.addCPU(qpcSince(t0)) }()
 	// Fast path during a circular theme ripple: two GPU draw calls, no layout.
 	if h.ripple.ready() {
 		if cw != h.ripple.w || ch != h.ripple.h {
@@ -250,6 +255,9 @@ func (h *host) paint() {
 	c.Focus = h.focus
 	c.Buttons = &h.buttons
 	h.layout(c, float32(cw), float32(ch))
+	if h.auto.id != "" {
+		h.drawAutoscrollMark(c) // over everything the page drew
+	}
 	if c.nextRepaint > 0 {
 		ms := max(16, uint(c.nextRepaint.Milliseconds()))
 		procSetTimer.Call(h.hwnd, timerHover, uintptr(ms), 0)
@@ -304,7 +312,12 @@ func (h *host) paint() {
 	p, err := h.hw.Begin(h.hwnd, cw, ch, h.bg)
 	switch {
 	case err == nil:
-		c.Paint(p)
+		if len(c.live) > 0 && h.paintThroughLayer(c, p) {
+			// drawn into the layer, and the layer onto the window
+		} else {
+			h.hw.FreeLayer()
+			c.Paint(p)
+		}
 		err = p.End()
 		if errors.Is(err, ErrRecreateTarget) {
 			h.hw.Free()
@@ -347,9 +360,29 @@ func (h *host) paint() {
 	}
 }
 
+// paintThroughLayer paints pass c into the hardware target's layer and
+// the layer onto p (the window's target, begun), so live regions can be
+// repainted alone over it at the display's rate (paintLive): replaying
+// the whole frame for them cost about as much as a full paint. False if
+// the layer couldn't be used (c is then to be painted directly).
+func (h *host) paintThroughLayer(c *Ctx, p *Painter) bool {
+	lp, err := h.hw.BeginLayer(h.bg)
+	if err != nil {
+		h.hw.FreeLayer()
+		return false
+	}
+	c.Paint(lp)
+	if err := lp.End(); err != nil {
+		h.hw.FreeLayer()
+		return false
+	}
+	p.DrawLayer(&h.hw)
+	return true
+}
+
 // setVsync toggles one VSync reason bit, starting the DWM pacer on the first
 // active reason and stopping it when none remain.
-func (h *host) setVsync(bit uint8, on bool) {
+func (h *host) setVsync(bit uint16, on bool) {
 	prev := h.vsyncMask
 	if on {
 		h.vsyncMask |= bit
@@ -360,6 +393,9 @@ func (h *host) setVsync(bit uint8, on bool) {
 		h.vsync.start(h.hwnd)
 	} else if h.vsyncMask == 0 && prev != 0 {
 		h.vsync.stopPacer()
+	}
+	if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput|vsyncAuto) == 0 {
+		h.stats.lastPace = 0 // the motion ended: the next one starts afresh
 	}
 }
 
@@ -384,6 +420,11 @@ func (h *host) onVsync() {
 			needsPaint = true
 		}
 	}
+	if h.vsyncMask&vsyncAuto != 0 {
+		if h.stepAutoscroll() {
+			needsPaint = true
+		}
+	}
 	if h.vsyncMask&vsyncRipple != 0 || h.ripple.armed() {
 		h.Invalidate()
 		needsPaint = true
@@ -392,7 +433,19 @@ func (h *host) onVsync() {
 		h.Invalidate()
 		needsPaint = true
 	}
+	if h.vsyncMask&vsyncInput != 0 {
+		if h.inputFrame {
+			h.inputFrame = false
+			h.Invalidate()
+			needsPaint = true
+		} else {
+			h.setVsync(vsyncInput, false) // the input stopped
+		}
+	}
 	if needsPaint {
+		if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput|vsyncAuto) != 0 {
+			h.stats.paced()
+		}
 		procUpdateWindow.Call(h.hwnd)
 	} else if h.vsyncMask&vsyncLive != 0 {
 		h.paintLive()
@@ -406,12 +459,14 @@ func (h *host) setLive(on bool) {
 
 // stopTimers stops all timers and VSync pacing (the window hid or closed).
 func (h *host) stopTimers() {
+	h.endAutoscroll()
 	h.setTicking(false)
 	if h.trans.active {
 		h.cancelTransition()
 	}
 	h.cancelRipple()
 	h.vsyncMask = 0
+	h.inputFrame = false
 	h.vsync.stopPacer()
 	clear(h.scrollTo)
 	clear(h.scrollVel)
@@ -450,7 +505,18 @@ func (h *host) paintLive() {
 			}
 			return
 		}
-		c.Paint(p)
+		if h.hw.layer != nil {
+			// The last full frame from the layer, then only the live
+			// regions (each paints all of its rectangle) over it.
+			p.DrawLayer(&h.hw)
+			for _, a := range c.live {
+				p.PushClip(a.r)
+				a.draw(p, c.Now)
+				p.PopClip()
+			}
+		} else {
+			c.Paint(p)
+		}
 		if err := p.End(); errors.Is(err, ErrRecreateTarget) {
 			h.hw.Free()
 			h.Invalidate()
@@ -507,6 +573,9 @@ func (h *host) hitAt(l uintptr) (Hit, bool) {
 // handle processes the messages all drawn windows share; ok is false for
 // the rest.
 func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
+	if r, ok := h.autoscrollMessage(m, wp, lp); ok {
+		return r, true
+	}
 	switch m {
 	case wmPaint:
 		h.paint()
@@ -1252,6 +1321,9 @@ func (h *host) dragTo(done bool) {
 
 func (h *host) applyCursor() {
 	switch {
+	case h.auto.id != "":
+		c, _, _ := procLoadCursorW.Call(0, idcSizeNS)
+		procSetCursor.Call(c)
 	case h.grabbing:
 		procSetCursor.Call(grabCursor())
 	case h.selecting || (h.hover != "" && h.ibeam):
@@ -1286,7 +1358,7 @@ func (h *host) scrollByWheel(a ScrollArea, delta float32) {
 		}
 		if to != h.scroll[a.ID] {
 			h.scroll[a.ID] = to
-			h.Invalidate()
+			h.frameAtRefresh()
 		}
 		return
 	}
@@ -1297,6 +1369,15 @@ func (h *host) scrollByWheel(a ScrollArea, delta float32) {
 		from = h.scroll[a.ID]
 	}
 	h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*step*h.scale)))
+}
+
+// frameAtRefresh paints at the display's next refresh rather than as soon
+// as the message queue is empty: input that arrives more often than the
+// display refreshes, or out of step with it (a touchpad's scrolling, about
+// 125 Hz), then moves the page once a refresh, evenly.
+func (h *host) frameAtRefresh() {
+	h.inputFrame = true
+	h.setVsync(vsyncInput, true)
 }
 
 // endDrag finishes a drag where the pointer was last.

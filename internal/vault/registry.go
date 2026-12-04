@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,7 +17,14 @@ type registeredDir struct {
 var (
 	regMu   sync.RWMutex
 	regDirs []registeredDir
+	regGen  atomic.Uint64 // bumped on every registration change
 )
+
+// RegistrationGeneration changes whenever a vault is registered or
+// unregistered: what was decrypted under one generation may be served
+// again from memory while it is unchanged, and must be checked with
+// ForPath (fail closed) once it changed.
+func RegistrationGeneration() uint64 { return regGen.Load() }
 
 // RegisterDir associates dataDir (and everything inside it) with v so storage,
 // audio, and config packages automatically encrypt writes and decrypt reads.
@@ -36,6 +44,7 @@ func RegisterDir(dataDir string, v *Vault) func() {
 	if !replaced {
 		regDirs = append(regDirs, registeredDir{norm: norm, v: v})
 	}
+	regGen.Add(1)
 	regMu.Unlock()
 
 	return func() {
@@ -44,6 +53,7 @@ func RegisterDir(dataDir string, v *Vault) func() {
 		for i := range regDirs {
 			if regDirs[i].norm == norm && regDirs[i].v == v {
 				regDirs = append(regDirs[:i], regDirs[i+1:]...)
+				regGen.Add(1)
 				return
 			}
 		}
@@ -87,11 +97,20 @@ func normalizePath(p string) string {
 	return strings.ToLower(p)
 }
 
+// readCalls counts ReadFile calls (ReadFileCalls).
+var readCalls atomic.Uint64
+
+// ReadFileCalls is how many times ReadFile has been called in this process:
+// tests check with it that the window's frames read nothing from disk once
+// a page has been shown.
+func ReadFileCalls() uint64 { return readCalls.Load() }
+
 // ReadFile reads path, transparently decrypting FLIT-encrypted files using the
 // registered Vault for path. If the file is encrypted and no Vault is registered
 // for path, ReadFile fails closed with ErrVaultLocked. Plaintext files pass
 // through unchanged when unencrypted.
 func ReadFile(path string) ([]byte, error) {
+	readCalls.Add(1)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

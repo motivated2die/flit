@@ -30,7 +30,8 @@ flit is past research and being built (see the package table in [architecture/ov
    - [research/meeting-detection.md](research/meeting-detection.md): noticing a meeting start and end
    - [research/audio-capture.md](research/audio-capture.md): recording mic and meeting audio on Windows
    - [research/audio-storage-and-quality.md](research/audio-storage-and-quality.md): why 16 kHz WAV sounded muffled, 7.1 downmix fix, and 48 kHz M4A (Windows MF AAC) benchmarks
-   - [research/window-rendering.md](research/window-rendering.md): what a frame of the window costs, and whether smooth scrolling fits
+   - [research/window-rendering.md](research/window-rendering.md): what a frame of the window costs; the 2026-12 audit and its before/after measurements (120 Hz on every page)
+   - [architecture/rendering.md](architecture/rendering.md): how a frame of the window is built, laid out, painted and paced, what is cached and what is redone every frame
    - [research/voice-meter-bands.md](research/voice-meter-bands.md): where the voice meter's bands sit, measured on speech and noise
    - [research/engine-cores.md](research/engine-cores.md): how many cores the engine uses, and what limiting it costs
    - [research/gpu-transcription.md](research/gpu-transcription.md): GPU-assisted transcription and diarization via Vulkan (runtime reuse, RX 7800 XT and Ryzen 5 5500U iGPU benchmarks, hardware check)

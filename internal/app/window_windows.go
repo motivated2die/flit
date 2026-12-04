@@ -139,14 +139,14 @@ func (a *App) go_(page string) {
 	a.page = page
 	if page == pageRecordings || page == pagePeople || strings.HasPrefix(page, pageSession) {
 		if a.vaultReady() {
-			a.reloadSessions()
+			a.reloadSessionsSoon()
 		}
 	}
 	if page == pageAudio {
 		a.loadDevices()
 	}
 	if page == pageSettings {
-		a.countUsage()
+		a.countUsageSoon()
 	}
 	if page == pageCalendar || page == pageHome {
 		a.onCalendar()
@@ -180,12 +180,102 @@ func (a *App) navigateBack() {
 }
 
 // reloadSessions re-reads the session list (on navigation and events, not
-// on every repaint).
+// on every repaint). Unchanged meta files and speakers' names aren't read
+// again (one stat each tells, session.RevalidateNames); word counts follow
+// the cached previews, which forget drops with them.
 func (a *App) reloadSessions() {
+	a.sessionsGen++           // a reload still running off the UI thread is now out of date
+	session.RevalidateNames() // the folders may have changed outside saveNames (an import)
 	a.sessions = session.List(a.dataDir)
-	a.storage = dirSize(session.Root(a.dataDir))
-	clear(a.wordCounts)
+	a.measureStorage()
 	clear(a.hasAudioMap)
+}
+
+// reloadSessionsSoon is reloadSessions off the UI thread, for navigating:
+// the list is refreshed in case something changed it unnoticed, and the
+// pages show the current list meanwhile. Listing the folders, checking
+// which kept names and meta files changed, which recordings have audio and
+// how big the folder is took a stat or more per recording, several
+// milliseconds per click with a hundred recordings. A reloadSessions on
+// the UI thread (after the app changed something) wins over one running
+// here; clicks while one runs are coalesced into one more.
+func (a *App) reloadSessionsSoon() {
+	post := a.postLater()
+	if post == nil {
+		a.reloadSessions()
+		return
+	}
+	if a.reloadBusy {
+		a.reloadAgain = true
+		return
+	}
+	a.reloadBusy = true
+	gen, dir := a.sessionsGen, a.dataDir
+	go func() {
+		session.RevalidateNames()
+		list := session.List(dir)
+		audio := make(map[string]bool, len(list))
+		for _, s := range list {
+			audio[s.Meta.ID] = s.HasAudio()
+			s.HasNotes() // kept on the new Session values, which rows ask for on every frame
+			s.HasSummary()
+		}
+		size := dirSize(session.Root(dir))
+		post(func() {
+			a.reloadBusy = false
+			if gen == a.sessionsGen && a.dataDir == dir && a.vaultReady() {
+				a.sessions = list
+				a.hasAudioMap = audio
+				a.storage, a.storageKnown = size, true
+				a.invalidate()
+			}
+			if a.reloadAgain {
+				a.reloadAgain = false
+				a.reloadSessionsSoon()
+			}
+		})
+	}()
+}
+
+// postLater is how work done off the UI thread hands its result back (nil:
+// no message loop, as in tests: do it at once).
+func (a *App) postLater() func(func()) {
+	if a.poster != nil {
+		return a.poster
+	}
+	if a.tray != nil {
+		return a.tray.Post
+	}
+	return nil
+}
+
+// measureStorage counts the sessions folder's bytes off the UI thread (it
+// walks every file) and repaints when done; the first count, or one
+// without a tray to post back through (tests), is done at once.
+func (a *App) measureStorage() {
+	root := session.Root(a.dataDir)
+	post := a.postLater()
+	if post == nil || !a.storageKnown {
+		a.storage, a.storageKnown = dirSize(root), true
+		return
+	}
+	if a.storageBusy {
+		a.storageAgain = true
+		return
+	}
+	a.storageBusy = true
+	go func() {
+		n := dirSize(root)
+		post(func() {
+			a.storageBusy = false
+			a.storage = n
+			if a.storageAgain {
+				a.storageAgain = false
+				a.measureStorage()
+			}
+			a.invalidate()
+		})
+	}()
 }
 
 // dirSize adds up the sizes of the files under dir.

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/motivated2die/flit/internal/audio/m4a"
-	"github.com/motivated2die/flit/internal/vault"
 )
 
 // State is where a session is in its life.
@@ -143,6 +142,7 @@ func Create(dataDir string, m Meta) (*Session, error) {
 		return nil, err
 	}
 	m.ID = filepath.Base(dir)
+	forgetNames(filepath.Join(dir, SpeakersFile)) // a folder of that name may have been deleted before
 	if m.State == "" {
 		m.State = Recording
 	}
@@ -152,7 +152,7 @@ func Create(dataDir string, m Meta) (*Session, error) {
 
 // Load reads a session folder.
 func Load(dir string) (*Session, error) {
-	b, err := vault.ReadFile(filepath.Join(dir, MetaFile))
+	b, err := readMeta(filepath.Join(dir, MetaFile))
 	if err != nil {
 		return nil, err
 	}

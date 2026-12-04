@@ -111,17 +111,46 @@ func (n *Names) SetSlot(track Track, speaker int, name string) {
 	}
 }
 
-// Resolve returns a copy of n whose known person IDs and candidate names are
-// updated from lookup, so renaming a person retroactively updates all meetings.
-func (n Names) Resolve(lookup func(personID string) (string, bool)) Names {
+// Clone returns a deep copy of n: changing it leaves n as it was. Nil maps
+// stay nil, so JSON from the copy matches JSON from n.
+func (n Names) Clone() Names {
 	out := n
-	if len(n.MeSpeakers) > 0 {
+	if n.MeSpeakers != nil {
 		out.MeSpeakers = make(map[int]string, len(n.MeSpeakers))
 		for k, v := range n.MeSpeakers {
 			out.MeSpeakers[k] = v
 		}
 	}
-	if len(n.Speakers) > 0 {
+	if n.Speakers != nil {
+		out.Speakers = make(map[int]string, len(n.Speakers))
+		for k, v := range n.Speakers {
+			out.Speakers[k] = v
+		}
+	}
+	if n.Meta != nil {
+		out.Meta = make(map[string]SpeakerMeta, len(n.Meta))
+		for k, m := range n.Meta {
+			if m.Candidates != nil {
+				m.Candidates = append([]SpeakerCandidate(nil), m.Candidates...)
+			}
+			out.Meta[k] = m
+		}
+	}
+	return out
+}
+
+// Resolve returns a copy of n whose known person IDs and candidate names are
+// updated from lookup, so renaming a person retroactively updates all meetings.
+// It never changes n (callers resolve names kept in memory).
+func (n Names) Resolve(lookup func(personID string) (string, bool)) Names {
+	out := n
+	if n.MeSpeakers != nil { // also an empty one: SetSlot below may add to it
+		out.MeSpeakers = make(map[int]string, len(n.MeSpeakers))
+		for k, v := range n.MeSpeakers {
+			out.MeSpeakers[k] = v
+		}
+	}
+	if n.Speakers != nil {
 		out.Speakers = make(map[int]string, len(n.Speakers))
 		for k, v := range n.Speakers {
 			out.Speakers[k] = v

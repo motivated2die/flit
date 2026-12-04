@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -376,13 +378,41 @@ func (s *Session) saveAndReformat() error {
 	return s.writeFormatted(segs, "")
 }
 
-// Names reads the names the user gave the speakers (none: the defaults).
-func (s *Session) Names() transcript.Names {
-	var n transcript.Names
-	if b, err := vault.ReadFile(s.Path(SpeakersFile)); err == nil {
-		_ = json.Unmarshal(b, &n)
+// NamesShared is Names without the copy, for reading only: the kept
+// names themselves, which must not be changed (the window reads every
+// meeting's names on some pages' every frame).
+func (s *Session) NamesShared() transcript.Names {
+	path := s.Path(SpeakersFile)
+	if n, ok := cachedNames(path); ok {
+		return n
 	}
-	return n
+	s.Names() // reads and keeps them
+	if n, ok := cachedNames(path); ok {
+		return n
+	}
+	return s.Names()
+}
+
+// Names reads the names the user gave the speakers (none: the defaults).
+// They are read from disk once and then kept (names.go): the window asks
+// for them on every frame. The result is the caller's to change.
+func (s *Session) Names() transcript.Names {
+	path := s.Path(SpeakersFile)
+	if n, ok := cachedNames(path); ok {
+		return n.Clone()
+	}
+	gen := namesGeneration()
+	stamp := stampOf(path) // before reading: a change after it shows as a new stamp
+	var n transcript.Names
+	b, err := vault.ReadFile(path)
+	switch {
+	case err == nil:
+		_ = json.Unmarshal(b, &n)
+	case !errors.Is(err, fs.ErrNotExist):
+		return n // locked or unreadable: try again next time
+	}
+	keepNames(path, n, stamp, gen)
+	return n.Clone()
 }
 
 // SetNames saves the speakers' names and rewrites the formatted
@@ -422,7 +452,18 @@ func (s *Session) saveNames(n transcript.Names) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.Path(SpeakersFile), b)
+	path := s.Path(SpeakersFile)
+	gen := forgetNames(path)
+	if err := writeAtomic(path, b); err != nil {
+		return err
+	}
+	// Kept as it will read back from disk (empty maps dropped, as JSON
+	// leaves them out).
+	var saved transcript.Names
+	if json.Unmarshal(b, &saved) == nil {
+		keepNames(path, saved, stampOf(path), gen)
+	}
+	return nil
 }
 
 // Reformat rewrites transcript.txt and transcript.md using names without

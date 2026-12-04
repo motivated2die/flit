@@ -65,7 +65,13 @@ type Person struct {
 type Library struct {
 	Version int      `json:"version"`
 	People  []Person `json:"people"`
+	rev     uint64   // counts changes made through its methods (Rev)
 }
+
+// Rev changes whenever the library is changed through its methods: what
+// is worked out from it (names shown on every frame) can be kept while
+// Rev is the same.
+func (l *Library) Rev() uint64 { return l.rev }
 
 // NewLibrary returns an empty Library at the current schema version.
 func NewLibrary() *Library {
@@ -133,6 +139,7 @@ func (l *Library) ByName(name string) *Person {
 
 // AddPerson creates a new Person with a unique ID and unique Name.
 func (l *Library) AddPerson(name string, isMe bool) (*Person, error) {
+	l.rev++
 	clean := normalizeName(name)
 	if clean == "" {
 		return nil, ErrEmptyName
@@ -165,6 +172,7 @@ func (l *Library) EnsurePerson(name string, isMe bool) (*Person, bool, error) {
 // RenamePerson updates a person's unique name while preserving their ID and
 // fingerprints.
 func (l *Library) RenamePerson(id, newName string) error {
+	l.rev++
 	clean := normalizeName(newName)
 	if clean == "" {
 		return ErrEmptyName
@@ -183,6 +191,7 @@ func (l *Library) RenamePerson(id, newName string) error {
 
 // DeletePerson removes a person and all their fingerprints by ID.
 func (l *Library) DeletePerson(id string) bool {
+	l.rev++
 	for i := range l.People {
 		if l.People[i].ID == id {
 			l.People = slices.Delete(l.People, i, i+1)
@@ -194,6 +203,7 @@ func (l *Library) DeletePerson(id string) bool {
 
 // DeleteFingerprint removes one fingerprint from personID.
 func (l *Library) DeleteFingerprint(personID, fpID string) bool {
+	l.rev++
 	p := l.ByID(personID)
 	if p == nil {
 		return false
@@ -212,6 +222,7 @@ func (l *Library) DeleteFingerprint(personID, fpID string) bool {
 // (sessionID, track, speaker) slot across all people. Used when a user
 // reassigns a speaker in a meeting to a different person.
 func (l *Library) RemoveBySlot(sessionID, track string, speaker int) int {
+	l.rev++
 	if sessionID == "" {
 		return 0
 	}
@@ -240,6 +251,7 @@ func (l *Library) RemoveBySlot(sessionID, track string, speaker int) int {
 // UnlinkSession clears SessionID from any fingerprint referencing sessionID
 // while preserving the fingerprint vectors themselves.
 func (l *Library) UnlinkSession(sessionID string) int {
+	l.rev++
 	if sessionID == "" {
 		return 0
 	}
@@ -260,6 +272,7 @@ func (l *Library) UnlinkSession(sessionID string) int {
 // model is strictly below novelThresh. When capped at maxPerPerson, the most
 // redundant older fingerprint of the same model is evicted.
 func (l *Library) Enroll(personID string, fp Fingerprint, novelThresh float64, maxPerPerson int) (added bool, maxSim float64, err error) {
+	l.rev++
 	p := l.ByID(personID)
 	if p == nil {
 		return false, 0, ErrPersonNotFound

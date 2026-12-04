@@ -10,12 +10,14 @@ const (
 	wmVsync = wmApp + 3 // one VSync frame tick posted by vsyncPacer
 
 	// Reasons a host wants VSync-paced frames (bitmask, UI thread only).
-	vsyncScroll uint8 = 1 << iota
+	vsyncScroll uint16 = 1 << iota
 	vsyncTransition
 	vsyncAnimate
 	vsyncLive
 	vsyncSelScroll
 	vsyncRipple
+	vsyncInput // a frame wanted at the next refresh (touchpad scrolling)
+	vsyncAuto  // middle-button scrolling (autoscroll_windows.go)
 )
 
 var procDwmFlush = dwmapi.NewProc("DwmFlush")

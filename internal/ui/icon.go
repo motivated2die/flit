@@ -75,23 +75,38 @@ func iconOutline(name string, size float32) [][]PointF {
 	return p
 }
 
+// shapeFiller is a Canvas that keeps filled shapes between frames
+// (Painter.FillShape).
+type shapeFiller interface {
+	FillShape(name string, size float32, polys func() [][]PointF, x, y float32, c ColorF)
+}
+
 // DrawIcon draws icon name centred in r at size (device pixels) in colour k.
 func DrawIcon(cv Canvas, name string, r RectF, size float32, k ColorF) {
+	x := float32(math.Round(float64((r.L + r.R - size) / 2)))
+	y := float32(math.Round(float64((r.T + r.B - size) / 2)))
+	if sf, ok := cv.(shapeFiller); ok {
+		sf.FillShape("icon:"+name, size, func() [][]PointF { return iconOutline(name, size) }, x, y, k)
+		return
+	}
 	polys := iconOutline(name, size)
 	if len(polys) == 0 {
 		return
 	}
-	x := float32(math.Round(float64((r.L + r.R - size) / 2)))
-	y := float32(math.Round(float64((r.T + r.B - size) / 2)))
+	cv.Polygons(translatePolygons(polys, x, y), k)
+}
+
+// translatePolygons returns polys moved by (dx, dy).
+func translatePolygons(polys [][]PointF, dx, dy float32) [][]PointF {
 	out := make([][]PointF, len(polys))
 	for i, p := range polys {
 		q := make([]PointF, len(p))
 		for j, v := range p {
-			q[j] = PointF{v.X + x, v.Y + y}
+			q[j] = PointF{v.X + dx, v.Y + dy}
 		}
 		out[i] = q
 	}
-	cv.Polygons(out, k)
+	return out
 }
 
 // IconNames lists the embedded icons (tests).

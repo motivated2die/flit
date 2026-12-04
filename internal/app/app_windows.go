@@ -114,6 +114,17 @@ type App struct {
 	storage    int64  // bytes in the sessions folder
 	confirm    string // a destructive button waiting for its second click
 	usage      usage  // what Settings' cleanup would free
+	// Counting storage and usage off the UI thread: known once counted,
+	// busy while a count runs, again when another was asked for meanwhile.
+	storageKnown, storageBusy, storageAgain bool
+	// Reloading the session list off the UI thread (reloadSessionsSoon):
+	// sessionsGen counts reloads so an older result never replaces a newer.
+	sessionsGen                       uint64
+	reloadBusy, reloadAgain           bool
+	usageKnown, usageBusy, usageAgain bool
+	// poster runs a function on the UI thread later (benchmarks stand in
+	// for the tray's message loop with it); nil: the tray's Post.
+	poster func(func())
 	// The uninstall popover: open, what to delete, and how much the data and
 	// model/runtime folders hold (counted when it opens).
 	uninstallAsk  bool
@@ -141,6 +152,11 @@ type App struct {
 	autoToken int
 	confirmAt time.Time
 	paraCache map[string][]transcript.Paragraph
+	// snippets are rows' first lines (dropped with paraCache); shownNames
+	// what rows show of the speakers' names (namedSpeakers).
+	snippets   map[string]string
+	shownNames map[string]shownNamesOf
+	tsBits     transcriptBitsOf // the shown transcript's IDs, times and matches
 	// notes are the recordings' notes being edited (notes_windows.go);
 	// focusNotes asks the next layout to give that recording's editor the
 	// keyboard.
@@ -555,6 +571,7 @@ func (a *App) shutdown() {
 		a.vault.Close()
 		a.vault = nil
 	}
+	session.Forget() // nothing decrypted outlives the vault
 }
 
 func openFolder(dir string) {

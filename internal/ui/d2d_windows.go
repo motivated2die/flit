@@ -53,10 +53,12 @@ const (
 	rtFillRoundedRectangle     = 19
 	rtFillEllipse              = 21
 	rtFillGeometry             = 23
+	rtFillOpacityMask          = 25
 	rtDrawText                 = 27
 	rtDrawTextLayout           = 28
 	tlSetUnderline             = 36
 	tlSetDrawingEffect         = 38
+	rtSetAntialiasMode         = 32
 	rtPushAxisAlignedClip      = 45
 	rtPopAxisAlignedClip       = 46
 	sinkAddLines               = 6
@@ -136,7 +138,10 @@ type d2d struct {
 	paraHeights                map[paraKey]float32     // ParagraphHeight results (UI thread only)
 	bitmaps                    map[string]cachedBitmap // Canvas.Bitmap's pictures (UI thread only)
 	paraLines                  map[paraKey]*TextLines
-	styledLines                map[string]*TextLines // StyledLines results
+	styledLines                map[string]*TextLines  // StyledLines results
+	masks                      map[shapeKey]shapeMask // FillShape's coverage, on the software target
+	layouts                    layoutCache            // text layouts for drawing and measuring
+	widths                     map[fmtKey2]float32    // Measure results
 }
 
 var (
@@ -247,17 +252,13 @@ type paraKey struct {
 }
 
 func (g *d2d) paragraphHeight(s string, f Font, width float32) float32 {
-	tf, err := g.formatFor(fmtKey{Font: f, wrap: true})
-	if err != nil || s == "" {
+	if s == "" {
 		return 0
 	}
-	u := utf16Units(s)
-	var tl *comObj
-	if hr(g.dwrite.call(dwCreateTextLayout, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(tf)),
-		f32(width), f32(1e6), uintptr(unsafe.Pointer(&tl))), "CreateTextLayout") != nil {
+	tl := g.textLayout(s, fmtKey{Font: f, wrap: true}, width, 0)
+	if tl == nil {
 		return 0
 	}
-	defer tl.release()
 	var m struct {
 		Left, Top, Width, WidthTrailing, Height, LayoutW, LayoutH float32
 		MaxBidi, Lines                                            uint32
@@ -285,18 +286,97 @@ func (g *d2d) ParagraphLines(s string, f Font, width float32) *TextLines {
 }
 
 func (g *d2d) paragraphLines(s string, f Font, width float32) *TextLines {
-	tf, err := g.formatFor(fmtKey{Font: f, wrap: true})
-	if err != nil || s == "" {
+	if s == "" {
 		return &TextLines{}
+	}
+	tl := g.textLayout(s, fmtKey{Font: f, wrap: true}, width, 0)
+	if tl == nil {
+		return &TextLines{}
+	}
+	return layoutLines(tl, s, utf16Index(s, len(s)))
+}
+
+// layoutKey is a text layout's text, format and box: h 0 for a wrapped
+// paragraph, whose box height doesn't change it (top-aligned, no clipping,
+// no trimming), so measuring and drawing share it.
+type layoutKey struct {
+	s    string
+	k    fmtKey
+	w, h float32
+}
+
+// layoutCache keeps DirectWrite text layouts between frames: shaping the
+// text again for every draw (what DrawText does) was most of a frame's
+// text cost. Two generations: layouts used since the last turnover stay,
+// the rest are released at the next one, so what is on screen is kept
+// and the cache stays bounded: layoutsMax entries or layoutUnitsMax bytes of
+// text per generation. A layout holds about 22 bytes of private memory a
+// character (5.5 KB for a 250-character paragraph, measured), so at most
+// about 6 MB.
+type layoutCache struct {
+	cur, old map[layoutKey]*comObj
+	units    int
+}
+
+const (
+	layoutsMax     = 512
+	layoutUnitsMax = 1 << 17
+)
+
+// textLayout returns the kept layout of s in format k in a w×h box (h 0:
+// a wrapped paragraph), making it if needed; nil if it can't be made. The
+// layout belongs to the cache: callers don't release it, nor keep it past
+// the next textLayout call.
+func (g *d2d) textLayout(s string, k fmtKey, w, h float32) *comObj {
+	key := layoutKey{s, k, w, h}
+	c := &g.layouts
+	if tl := c.cur[key]; tl != nil {
+		return tl
+	}
+	if tl := c.old[key]; tl != nil {
+		delete(c.old, key)
+		c.add(key, tl)
+		return tl
+	}
+	tf, err := g.formatFor(k)
+	if err != nil || s == "" || w < 0 || h < 0 {
+		return nil
+	}
+	boxH := h
+	if h == 0 {
+		boxH = 1e6
 	}
 	u := utf16Units(s)
 	var tl *comObj
 	if hr(g.dwrite.call(dwCreateTextLayout, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(tf)),
-		f32(width), f32(1e6), uintptr(unsafe.Pointer(&tl))), "CreateTextLayout") != nil {
-		return &TextLines{}
+		f32(w), f32(boxH), uintptr(unsafe.Pointer(&tl))), "CreateTextLayout") != nil {
+		return nil
 	}
-	defer tl.release()
-	return layoutLines(tl, s, len(u)-1)
+	c.add(key, tl)
+	return tl
+}
+
+// add keeps tl in the current generation, turning generations over first
+// if it is full.
+func (c *layoutCache) add(key layoutKey, tl *comObj) {
+	if c.cur == nil || len(c.cur) >= layoutsMax || c.units >= layoutUnitsMax {
+		for _, old := range c.old {
+			old.release()
+		}
+		c.old, c.cur, c.units = c.cur, map[layoutKey]*comObj{}, 0
+	}
+	c.cur[key] = tl
+	c.units += len(key.s)
+}
+
+// free releases every kept layout.
+func (c *layoutCache) free() {
+	for _, m := range []map[layoutKey]*comObj{c.cur, c.old} {
+		for _, tl := range m {
+			tl.release()
+		}
+	}
+	c.cur, c.old, c.units = nil, nil, 0
 }
 
 // layoutLines reads a text layout's lines and caret stops (s is its text,
@@ -346,8 +426,28 @@ func D2DMetrics() (Metrics, error) {
 	return g, nil
 }
 
-// Measure returns the width of s in f, in pixels.
+// fmtKey2 is a string in a font (Measure's cache).
+type fmtKey2 struct {
+	s string
+	f Font
+}
+
+// Measure returns the width of s in f, in pixels (kept: buttons, labels and
+// fields measure their text on every frame).
 func (g *d2d) Measure(s string, f Font) float32 {
+	k := fmtKey2{s, f}
+	if w, ok := g.widths[k]; ok {
+		return w
+	}
+	w := g.measure(s, f)
+	if g.widths == nil || len(g.widths) > 8192 {
+		g.widths = map[fmtKey2]float32{}
+	}
+	g.widths[k] = w
+	return w
+}
+
+func (g *d2d) measure(s string, f Font) float32 {
 	tf, err := g.format(f)
 	if err != nil || s == "" {
 		return 0
@@ -410,6 +510,12 @@ type HwndTarget struct {
 	rt      *comObj
 	brush   *comObj
 	bitmaps map[string]cachedBitmap
+	masks   map[shapeKey]shapeMask
+	// layer holds the last full frame while live regions are on screen
+	// (BeginLayer): a compatible render target, sharing rt's resources,
+	// and a brush that fills with its bitmap.
+	layer, layerBrush *comObj
+	layerW, layerH    uint32
 }
 
 // ready reports whether the render target has been created.
@@ -426,6 +532,8 @@ func (t *HwndTarget) Free() {
 		}
 		delete(t.bitmaps, k)
 	}
+	freeMasks(t.masks)
+	t.FreeLayer()
 	t.brush.release()
 	t.brush = nil
 	t.rt.release()
@@ -500,7 +608,71 @@ func (t *HwndTarget) Begin(hwnd uintptr, w, h int32, bg ColorF) (*Painter, error
 	}
 	t.rt.call(rtBeginDraw)
 	t.rt.call(rtClear, uintptr(unsafe.Pointer(&bg)))
-	return &Painter{g: g, rt: t.rt, brushObj: t.brush, bitmaps: &t.bitmaps}, nil
+	return &Painter{g: g, rt: t.rt, brushObj: t.brush, bitmaps: &t.bitmaps, masks: &t.masks}, nil
+}
+
+// FreeLayer releases the layer (no live regions on screen any more).
+func (t *HwndTarget) FreeLayer() {
+	t.layerBrush.release()
+	t.layer.release()
+	t.layer, t.layerBrush, t.layerW, t.layerH = nil, nil, 0, 0
+}
+
+// BeginLayer starts drawing a full frame into the layer, made or remade at
+// the target's size, cleared to bg. After its End, DrawLayer puts it on the
+// window. The target must have been begun at this size before (Begin).
+func (t *HwndTarget) BeginLayer(bg ColorF) (*Painter, error) {
+	if !t.ready() {
+		return nil, errors.New("hardware render target not ready")
+	}
+	g, err := getD2D()
+	if err != nil {
+		return nil, err
+	}
+	if t.layer != nil && (t.layerW != t.w || t.layerH != t.h) {
+		t.FreeLayer()
+	}
+	if t.layer == nil {
+		size := struct{ W, H float32 }{float32(t.w), float32(t.h)}
+		px := struct{ W, H uint32 }{t.w, t.h}
+		var layer *comObj
+		if err := hr(t.rt.call(rtCreateCompatRenderTarget, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&px)), 0, 0, uintptr(unsafe.Pointer(&layer))), "CreateCompatibleRenderTarget"); err != nil {
+			return nil, err
+		}
+		layer.call(rtSetTextAntialiasMode, d2dTextAntialiasGrayscale)
+		var bmp *comObj
+		if err := hr(layer.call(bmprtGetBitmap, uintptr(unsafe.Pointer(&bmp))), "GetBitmap"); err != nil {
+			layer.release()
+			return nil, err
+		}
+		bbp := struct{ ExtendX, ExtendY, Interp uint32 }{0, 0, 0} // clamp, nearest: copied 1:1
+		bp := struct {
+			Opacity float32
+			M       [6]float32
+		}{1, [6]float32{1, 0, 0, 1, 0, 0}}
+		var brush *comObj
+		err := hr(t.rt.call(rtCreateBitmapBrush, uintptr(unsafe.Pointer(bmp)), uintptr(unsafe.Pointer(&bbp)), uintptr(unsafe.Pointer(&bp)), uintptr(unsafe.Pointer(&brush))), "CreateBitmapBrush")
+		bmp.release() // the brush holds it
+		if err != nil {
+			layer.release()
+			return nil, err
+		}
+		t.layer, t.layerBrush, t.layerW, t.layerH = layer, brush, t.w, t.h
+	}
+	t.layer.call(rtBeginDraw)
+	t.layer.call(rtClear, uintptr(unsafe.Pointer(&bg)))
+	// Resources made by a compatible target's parent work on it, and the
+	// other way round: brush, bitmaps and masks are shared with the window's.
+	return &Painter{g: g, rt: t.layer, brushObj: t.brush, bitmaps: &t.bitmaps, masks: &t.masks}, nil
+}
+
+// DrawLayer fills the window's target (between Begin and End) with the
+// layer's last frame.
+func (p *Painter) DrawLayer(t *HwndTarget) {
+	if t.layerBrush != nil {
+		r := RectF{0, 0, float32(t.layerW), float32(t.layerH)}
+		p.rt.call(rtFillRectangle, uintptr(unsafe.Pointer(&r)), uintptr(unsafe.Pointer(t.layerBrush)))
+	}
 }
 
 // CaptureBrush renders draw onto a GPU-backed offscreen ID2D1BitmapRenderTarget
@@ -586,6 +758,7 @@ type Painter struct {
 	rt       *comObj
 	brushObj *comObj
 	bitmaps  *map[string]cachedBitmap
+	masks    *map[shapeKey]shapeMask // nil: FillShape draws polygons each time
 }
 
 // Begin binds the software render target to s and clears it to transparent.
@@ -603,7 +776,7 @@ func BeginWith(s *Surface, bg ColorF) (*Painter, error) {
 	}
 	g.rt.call(rtBeginDraw)
 	g.rt.call(rtClear, uintptr(unsafe.Pointer(&bg)))
-	return &Painter{g: g, rt: g.rt, brushObj: g.brush, bitmaps: &g.bitmaps}, nil
+	return &Painter{g: g, rt: g.rt, brushObj: g.brush, bitmaps: &g.bitmaps, masks: &g.masks}, nil
 }
 
 // End finishes drawing. Returns ErrRecreateTarget on device loss.
@@ -635,10 +808,20 @@ func (p *Painter) Circle(cx, cy, r float32, c ColorF) {
 	p.rt.call(rtFillEllipse, uintptr(unsafe.Pointer(&e)), p.brush(c))
 }
 
-// Text draws s in r.
+// Text draws s in r: one line, centred vertically, clipped to r. It draws
+// a kept layout for r's size (what DrawText makes and throws away).
 func (p *Painter) Text(s string, r RectF, f Font, c ColorF) {
+	if s == "" {
+		return
+	}
+	if r.H() > 0 { // (h 0 would mean a paragraph's box)
+		if tl := p.g.textLayout(s, fmtKey{Font: f}, r.W(), r.H()); tl != nil {
+			p.rt.call(rtDrawTextLayout, pt(r.L, r.T), uintptr(unsafe.Pointer(tl)), p.brush(c), 2 /* clip */)
+			return
+		}
+	}
 	tf, err := p.g.format(f)
-	if err != nil || s == "" {
+	if err != nil {
 		return
 	}
 	u := utf16Units(s)
@@ -646,10 +829,18 @@ func (p *Painter) Text(s string, r RectF, f Font, c ColorF) {
 		uintptr(unsafe.Pointer(&r)), p.brush(c), 2 /* clip */, 0)
 }
 
-// Paragraph draws s wrapped to r's width, from r's top.
+// Paragraph draws s wrapped to r's width, from r's top (a kept layout,
+// shared with ParagraphHeight and ParagraphLines).
 func (p *Painter) Paragraph(s string, r RectF, f Font, c ColorF) {
+	if s == "" {
+		return
+	}
+	if tl := p.g.textLayout(s, fmtKey{Font: f, wrap: true}, r.W(), 0); tl != nil {
+		p.rt.call(rtDrawTextLayout, pt(r.L, r.T), uintptr(unsafe.Pointer(tl)), p.brush(c), 0)
+		return
+	}
 	tf, err := p.g.formatFor(fmtKey{Font: f, wrap: true})
-	if err != nil || s == "" {
+	if err != nil {
 		return
 	}
 	u := utf16Units(s)
@@ -725,8 +916,14 @@ func (p *Painter) PopClip() { p.rt.call(rtPopAxisAlignedClip) }
 
 // Polygons fills closed polygons (non-zero winding).
 func (p *Painter) Polygons(polys [][]PointF, c ColorF) {
+	fillPolygons(p.g, p.rt, polys, p.brush(c))
+}
+
+// fillPolygons fills polys on rt with brush (a new path geometry, which
+// Direct2D tessellates on the CPU each time it is drawn).
+func fillPolygons(g *d2d, rt *comObj, polys [][]PointF, brush uintptr) {
 	var path *comObj
-	if hr(p.g.factory.call(factoryCreatePathGeometry, uintptr(unsafe.Pointer(&path))), "CreatePathGeometry") != nil {
+	if hr(g.factory.call(factoryCreatePathGeometry, uintptr(unsafe.Pointer(&path))), "CreatePathGeometry") != nil {
 		return
 	}
 	defer path.release()
@@ -746,7 +943,126 @@ func (p *Painter) Polygons(polys [][]PointF, c ColorF) {
 	}
 	sink.call(sinkClose)
 	sink.release()
-	p.rt.call(rtFillGeometry, uintptr(unsafe.Pointer(path)), p.brush(c), 0)
+	rt.call(rtFillGeometry, uintptr(unsafe.Pointer(path)), brush, 0)
+}
+
+// shapeKey names a filled shape at a size (an icon), and where it sits
+// within a pixel (its coverage differs with the fraction).
+type shapeKey struct {
+	name   string
+	size   float32
+	fx, fy float32
+}
+
+// shapeMask is a shape's coverage: a premultiplied white bitmap whose top
+// left goes ox, oy pixels from the shape's origin.
+type shapeMask struct {
+	bmp          *comObj
+	ox, oy, w, h int32
+}
+
+func freeMasks(m map[shapeKey]shapeMask) {
+	for k, v := range m {
+		v.bmp.release()
+		delete(m, k)
+	}
+}
+
+// FillShape fills polys (given relative to (0, 0)) placed at (x, y) in c,
+// as Polygons would. Their coverage is drawn once into a bitmap kept on the
+// render target under name and size, then tinted into place with
+// FillOpacityMask: Direct2D's hardware target tessellates a path geometry
+// on the CPU every time it is drawn, about 0.4 ms an icon
+// (docs/research/window-rendering.md), a cached mask costs a bitmap draw.
+// The mask is rendered by the same target's compatible target, so its
+// anti-aliasing is the same as drawing the polygons directly.
+func (p *Painter) FillShape(name string, size float32, polys func() [][]PointF, x, y float32, c ColorF) {
+	ix, iy := float32(math.Floor(float64(x))), float32(math.Floor(float64(y)))
+	k := shapeKey{name, size, x - ix, y - iy}
+	m, ok := p.shapeMask(k, polys)
+	if !ok {
+		p.Polygons(translatePolygons(polys(), x, y), c)
+		return
+	}
+	if m.bmp == nil {
+		return // nothing to fill
+	}
+	dst := RectF{ix + float32(m.ox), iy + float32(m.oy), ix + float32(m.ox+m.w), iy + float32(m.oy+m.h)}
+	src := RectF{0, 0, float32(m.w), float32(m.h)}
+	p.rt.call(rtSetAntialiasMode, 1) // aliased, as FillOpacityMask requires
+	p.rt.call(rtFillOpacityMask, uintptr(unsafe.Pointer(m.bmp)), p.brush(c), 0, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&src)))
+	p.rt.call(rtSetAntialiasMode, 0) // per primitive, the default
+}
+
+// shapeMask returns k's cached coverage, making it on first use (ok false:
+// no cache on this painter, or it couldn't be made).
+func (p *Painter) shapeMask(k shapeKey, polys func() [][]PointF) (shapeMask, bool) {
+	if p.masks == nil {
+		return shapeMask{}, false
+	}
+	if m, ok := (*p.masks)[k]; ok {
+		return m, true
+	}
+	pp := polys()
+	minX, minY, maxX, maxY := float32(math.MaxFloat32), float32(math.MaxFloat32), float32(-math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, poly := range pp {
+		for _, v := range poly {
+			minX, minY, maxX, maxY = min(minX, v.X), min(minY, v.Y), max(maxX, v.X), max(maxY, v.Y)
+		}
+	}
+	if *p.masks == nil || len(*p.masks) >= 512 { // sizes come and go with DPI and zoom
+		if *p.masks != nil {
+			freeMasks(*p.masks)
+		}
+		*p.masks = map[shapeKey]shapeMask{}
+	}
+	if minX > maxX {
+		(*p.masks)[k] = shapeMask{}
+		return shapeMask{}, true
+	}
+	// A pixel of room on every side for the anti-aliased edge.
+	ox := int32(math.Floor(float64(minX+k.fx))) - 1
+	oy := int32(math.Floor(float64(minY+k.fy))) - 1
+	w := int32(math.Ceil(float64(maxX+k.fx))) + 1 - ox
+	h := int32(math.Ceil(float64(maxY+k.fy))) + 1 - oy
+	bmp, err := p.renderMask(translatePolygons(pp, k.fx-float32(ox), k.fy-float32(oy)), w, h)
+	if err != nil {
+		return shapeMask{}, false
+	}
+	m := shapeMask{bmp: bmp, ox: ox, oy: oy, w: w, h: h}
+	(*p.masks)[k] = m
+	return m, true
+}
+
+// renderMask fills polys in opaque white on a w×h premultiplied bitmap
+// compatible with p's target.
+func (p *Painter) renderMask(polys [][]PointF, w, h int32) (*comObj, error) {
+	size := struct{ W, H float32 }{float32(w), float32(h)}
+	px := struct{ W, H uint32 }{uint32(w), uint32(h)}
+	format := struct{ Format, Alpha uint32 }{dxgiFormatB8G8R8A8UNorm, d2dAlphaModePremultiplied}
+	var compat *comObj
+	if err := hr(p.rt.call(rtCreateCompatRenderTarget, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&px)), uintptr(unsafe.Pointer(&format)), 0, uintptr(unsafe.Pointer(&compat))), "CreateCompatibleRenderTarget"); err != nil {
+		return nil, err
+	}
+	defer compat.release()
+	white := ColorF{1, 1, 1, 1}
+	var brush *comObj
+	if err := hr(compat.call(rtCreateSolidColorBrush, uintptr(unsafe.Pointer(&white)), 0, uintptr(unsafe.Pointer(&brush))), "CreateSolidColorBrush"); err != nil {
+		return nil, err
+	}
+	defer brush.release()
+	compat.call(rtBeginDraw)
+	clearTo := ColorF{}
+	compat.call(rtClear, uintptr(unsafe.Pointer(&clearTo)))
+	fillPolygons(p.g, compat, polys, uintptr(unsafe.Pointer(brush)))
+	if err := hr(compat.call(rtEndDraw, 0, 0), "EndDraw"); err != nil {
+		return nil, err
+	}
+	var bmp *comObj
+	if err := hr(compat.call(bmprtGetBitmap, uintptr(unsafe.Pointer(&bmp))), "GetBitmap"); err != nil {
+		return nil, err
+	}
+	return bmp, nil
 }
 
 // NotchShape fills a top-attached notch blob spanning [l, r] × [t, b] with

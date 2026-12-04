@@ -57,7 +57,7 @@ func (a *App) speakerModelID() string {
 // through the live People library, so renames appear immediately everywhere.
 func (a *App) sessionNames(s *session.Session) transcript.Names {
 	lib := a.peopleLib()
-	return s.Names().Resolve(func(id string) (string, bool) {
+	return s.NamesShared().Resolve(func(id string) (string, bool) { // Resolve copies what it returns
 		p := lib.ByID(id)
 		if p == nil {
 			return "", false
@@ -137,6 +137,8 @@ func (a *App) speakers(s *session.Session) []transcript.SpeakerSummary {
 
 // forget drops what is cached of a session's transcript.
 func (a *App) forget(s *session.Session) {
+	delete(a.snippets, s.Meta.ID)
+	delete(a.shownNames, s.Meta.ID)
 	delete(a.previews, s.Meta.ID)
 	delete(a.wordCounts, s.Meta.ID)
 	delete(a.hasAudioMap, s.Meta.ID)
@@ -495,7 +497,7 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 		}
 	case s.Meta.SpeakersError != "":
 		hint = "Telling the speakers apart failed: " + s.Meta.SpeakersError
-	case s.Meta.Speakers == 0 && s.Meta.MeSpeakers == 0 && (s.HasTrack("them") || s.HasTrack("me")):
+	case s.Meta.Speakers == 0 && s.Meta.MeSpeakers == 0 && a.hasAudio(s):
 		hint = "Each track is one speaker here. Analyzing the audio again tells up to four people apart per track (about 2 minutes per hour of audio on CPU)."
 	}
 	items = append(items, ui.Para{Text: hint, Muted: true, Small: true})
@@ -506,7 +508,7 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 // Speakers caption; nil when there is no audio or it is busy.
 func (a *App) analyzeLink(s *session.Session) ui.Node {
 	busy := a.finding != nil || a.matching || (a.working != nil && a.working.Dir == s.Dir)
-	if (!s.HasTrack("them") && !s.HasTrack("me")) || busy {
+	if !a.hasAudio(s) || busy { // cached: this is built every frame
 		return nil
 	}
 	label := "Analyze speakers"
