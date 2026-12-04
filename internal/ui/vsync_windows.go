@@ -16,6 +16,7 @@ const (
 	vsyncLive
 	vsyncSelScroll
 	vsyncRipple
+	vsyncInput // a frame wanted at the next refresh (touchpad scrolling)
 )
 
 var procDwmFlush = dwmapi.NewProc("DwmFlush")

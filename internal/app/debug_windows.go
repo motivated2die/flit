@@ -455,6 +455,9 @@ func (a *App) debugPage() ui.Node {
 		ui.Divider{},
 		ui.SettingRow{Label: "Running for", Control: value(roughDuration(time.Since(appStarted)))},
 	}
+	if a.win != nil {
+		self = append(self, ui.Divider{}, ui.SettingRow{Label: "Window frames", Detail: "UI thread per frame, last 240; late: scrolling or motion frames more than 1.5 refreshes apart", Control: value(frameStatsText(a.win.FrameStats()))})
+	}
 
 	lines := logx.Recent(80)
 	logText := strings.Join(lines, "\n")
@@ -534,4 +537,20 @@ func roughDuration(d time.Duration) string {
 		return fmt.Sprintf("%d min", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%d s", int(d.Seconds()))
+}
+
+// frameStatsText is the window's frame statistics in a line.
+func frameStatsText(s ui.FrameStats) string {
+	if s.Frames == 0 {
+		return "None yet"
+	}
+	ms := func(d time.Duration) string { return fmt.Sprintf("%.1f", float64(d.Microseconds())/1000) }
+	out := fmt.Sprintf("%s / %s / %s ms (median / p99 / max)", ms(s.CPU50), ms(s.CPU99), ms(s.CPUMax))
+	if s.Paced > 0 {
+		out += fmt.Sprintf(" · %d of %d late", s.Late, s.Paced)
+	}
+	if s.Period > 0 {
+		out += fmt.Sprintf(" · %.0f Hz", float64(time.Second)/float64(s.Period))
+	}
+	return out
 }

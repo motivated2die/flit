@@ -43,6 +43,8 @@ type host struct {
 	dragStartX, dragStartY float32
 	dragGrab, grabbing     bool
 	last                   *Ctx
+	stats                  frameStats
+	inputFrame             bool // input moved the page: paint at the next refresh
 	ticking                bool
 	vsync                  vsyncPacer
 	vsyncMask              uint8
@@ -220,6 +222,8 @@ func (h *host) paint() {
 	if cw <= 0 || ch <= 0 || h.layout == nil {
 		return
 	}
+	t0 := qpcNow()
+	defer func() { h.stats.addCPU(qpcSince(t0)) }()
 	// Fast path during a circular theme ripple: two GPU draw calls, no layout.
 	if h.ripple.ready() {
 		if cw != h.ripple.w || ch != h.ripple.h {
@@ -361,6 +365,9 @@ func (h *host) setVsync(bit uint8, on bool) {
 	} else if h.vsyncMask == 0 && prev != 0 {
 		h.vsync.stopPacer()
 	}
+	if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput) == 0 {
+		h.stats.lastPace = 0 // the motion ended: the next one starts afresh
+	}
 }
 
 // onVsync advances all active VSync-paced animations, smooth scrolling, and
@@ -392,7 +399,19 @@ func (h *host) onVsync() {
 		h.Invalidate()
 		needsPaint = true
 	}
+	if h.vsyncMask&vsyncInput != 0 {
+		if h.inputFrame {
+			h.inputFrame = false
+			h.Invalidate()
+			needsPaint = true
+		} else {
+			h.setVsync(vsyncInput, false) // the input stopped
+		}
+	}
 	if needsPaint {
+		if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput) != 0 {
+			h.stats.paced()
+		}
 		procUpdateWindow.Call(h.hwnd)
 	} else if h.vsyncMask&vsyncLive != 0 {
 		h.paintLive()
@@ -412,6 +431,7 @@ func (h *host) stopTimers() {
 	}
 	h.cancelRipple()
 	h.vsyncMask = 0
+	h.inputFrame = false
 	h.vsync.stopPacer()
 	clear(h.scrollTo)
 	clear(h.scrollVel)
@@ -1286,7 +1306,7 @@ func (h *host) scrollByWheel(a ScrollArea, delta float32) {
 		}
 		if to != h.scroll[a.ID] {
 			h.scroll[a.ID] = to
-			h.Invalidate()
+			h.frameAtRefresh()
 		}
 		return
 	}
@@ -1297,6 +1317,15 @@ func (h *host) scrollByWheel(a ScrollArea, delta float32) {
 		from = h.scroll[a.ID]
 	}
 	h.scrollSmoothly(a.ID, max(0, min(a.Max, from-delta/120*step*h.scale)))
+}
+
+// frameAtRefresh paints at the display's next refresh rather than as soon
+// as the message queue is empty: input that arrives more often than the
+// display refreshes, or out of step with it (a touchpad's scrolling, about
+// 125 Hz), then moves the page once a refresh, evenly.
+func (h *host) frameAtRefresh() {
+	h.inputFrame = true
+	h.setVsync(vsyncInput, true)
 }
 
 // endDrag finishes a drag where the pointer was last.

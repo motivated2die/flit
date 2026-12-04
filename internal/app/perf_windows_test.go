@@ -347,3 +347,59 @@ func TestPerfAppData(t *testing.T) {
 		t.Fatalf("meetings per person %v (total %d), want 18 spread over everyone", counts, total)
 	}
 }
+
+// TestLiveScroll scrolls real pages in a real window: the window's own
+// message handling, VSync pacing and hardware target, with wheel turns
+// posted as Windows posts them, and reports the window's frame statistics
+// (UI-thread time per frame, frames more than 1.5 refreshes apart while
+// scrolling). It shows a window, so it runs only with FLIT_UI_LIVE=1:
+//
+//	FLIT_UI_LIVE=1 go test ./internal/app -run TestLiveScroll -v
+func TestLiveScroll(t *testing.T) {
+	if os.Getenv("FLIT_UI_LIVE") == "" {
+		t.Skip("shows a window: set FLIT_UI_LIVE=1")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	a := perfApp(t, perfData{people: 60, sessions: 150, paras: 600, encrypt: true})
+	w, err := ui.NewWindow("flit live scroll")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer w.Hide()
+	w.Build = a.frame
+	a.win = w
+	w.Show()
+	ui.PumpMessages(500*time.Millisecond, nil)
+	for _, sc := range []struct {
+		page  string
+		input string
+	}{
+		{pagePeople, "wheel"}, {pagePeople, "touchpad"},
+		{pageRecordings, "wheel"},
+		{pageSession + a.sessions[0].Meta.ID, "wheel"}, {pageSession + a.sessions[0].Meta.ID, "touchpad"},
+	} {
+		a.go_(sc.page)
+		ui.PumpMessages(300*time.Millisecond, nil)
+		w.ResetFrameStats()
+		next, sent, dir := time.Duration(0), 0, -1
+		ui.PumpMessages(3*time.Second, func(el time.Duration) {
+			if el < next {
+				return
+			}
+			if sc.input == "wheel" { // a notch every 50 ms, as a quick turn of the wheel
+				w.WheelAt(600, 400, 120*dir)
+				next += 50 * time.Millisecond
+			} else { // a touchpad: small steps at about 125 Hz
+				w.WheelAt(600, 400, 24*dir)
+				next += 8 * time.Millisecond
+			}
+			if sent++; sent%30 == 0 {
+				dir = -dir
+			}
+		})
+		s := w.FrameStats()
+		t.Logf("%-12s %-8s frames %4d  cpu %v / %v / %v (median/p99/max)  paced %3d late %2d  period %v",
+			strings.SplitN(sc.page, ":", 2)[0], sc.input, s.Frames, s.CPU50.Round(10*time.Microsecond), s.CPU99.Round(10*time.Microsecond), s.CPUMax.Round(10*time.Microsecond), s.Paced, s.Late, s.Period.Round(10*time.Microsecond))
+	}
+}
