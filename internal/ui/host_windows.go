@@ -45,9 +45,10 @@ type host struct {
 	last                   *Ctx
 	stats                  frameStats
 	inputFrame             bool // input moved the page: paint at the next refresh
+	auto                   autoscroll
 	ticking                bool
 	vsync                  vsyncPacer
-	vsyncMask              uint8
+	vsyncMask              uint16
 	selScrollTick          time.Time
 	// The text selection (nil: none), and whether the button is down
 	// making it; ibeam: the hovered hit is selectable text.
@@ -254,6 +255,9 @@ func (h *host) paint() {
 	c.Focus = h.focus
 	c.Buttons = &h.buttons
 	h.layout(c, float32(cw), float32(ch))
+	if h.auto.id != "" {
+		h.drawAutoscrollMark(c) // over everything the page drew
+	}
 	if c.nextRepaint > 0 {
 		ms := max(16, uint(c.nextRepaint.Milliseconds()))
 		procSetTimer.Call(h.hwnd, timerHover, uintptr(ms), 0)
@@ -378,7 +382,7 @@ func (h *host) paintThroughLayer(c *Ctx, p *Painter) bool {
 
 // setVsync toggles one VSync reason bit, starting the DWM pacer on the first
 // active reason and stopping it when none remain.
-func (h *host) setVsync(bit uint8, on bool) {
+func (h *host) setVsync(bit uint16, on bool) {
 	prev := h.vsyncMask
 	if on {
 		h.vsyncMask |= bit
@@ -390,7 +394,7 @@ func (h *host) setVsync(bit uint8, on bool) {
 	} else if h.vsyncMask == 0 && prev != 0 {
 		h.vsync.stopPacer()
 	}
-	if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput) == 0 {
+	if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput|vsyncAuto) == 0 {
 		h.stats.lastPace = 0 // the motion ended: the next one starts afresh
 	}
 }
@@ -416,6 +420,11 @@ func (h *host) onVsync() {
 			needsPaint = true
 		}
 	}
+	if h.vsyncMask&vsyncAuto != 0 {
+		if h.stepAutoscroll() {
+			needsPaint = true
+		}
+	}
 	if h.vsyncMask&vsyncRipple != 0 || h.ripple.armed() {
 		h.Invalidate()
 		needsPaint = true
@@ -434,7 +443,7 @@ func (h *host) onVsync() {
 		}
 	}
 	if needsPaint {
-		if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput) != 0 {
+		if h.vsyncMask&(vsyncScroll|vsyncSelScroll|vsyncAnimate|vsyncInput|vsyncAuto) != 0 {
 			h.stats.paced()
 		}
 		procUpdateWindow.Call(h.hwnd)
@@ -450,6 +459,7 @@ func (h *host) setLive(on bool) {
 
 // stopTimers stops all timers and VSync pacing (the window hid or closed).
 func (h *host) stopTimers() {
+	h.endAutoscroll()
 	h.setTicking(false)
 	if h.trans.active {
 		h.cancelTransition()
@@ -563,6 +573,9 @@ func (h *host) hitAt(l uintptr) (Hit, bool) {
 // handle processes the messages all drawn windows share; ok is false for
 // the rest.
 func (h *host) handle(m uint32, wp, lp uintptr) (uintptr, bool) {
+	if r, ok := h.autoscrollMessage(m, wp, lp); ok {
+		return r, true
+	}
 	switch m {
 	case wmPaint:
 		h.paint()
@@ -1308,6 +1321,9 @@ func (h *host) dragTo(done bool) {
 
 func (h *host) applyCursor() {
 	switch {
+	case h.auto.id != "":
+		c, _, _ := procLoadCursorW.Call(0, idcSizeNS)
+		procSetCursor.Call(c)
 	case h.grabbing:
 		procSetCursor.Call(grabCursor())
 	case h.selecting || (h.hover != "" && h.ibeam):

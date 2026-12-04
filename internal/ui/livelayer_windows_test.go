@@ -11,18 +11,7 @@ import (
 // painted through the layer, live ticks repaint over it without replaying
 // the frame, and the layer goes once nothing live is on screen.
 func TestLiveLayer(t *testing.T) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	w, err := NewWindow("flit live layer test")
-	if err != nil {
-		t.Skip(err)
-	}
-	defer func() {
-		w.stopTimers()
-		w.hw.Free()
-		delete(windowByHwnd, w.hwnd)
-		procDestroyWindow.Call(w.hwnd)
-	}()
+	w := offscreenWindow(t)
 	live, ticks := true, 0
 	para := strings.Repeat("Gerne. Ich habe gestern noch die Zahlen aktualisiert, und es sieht gut aus für Freitag. ", 4)
 	w.layout = func(c *Ctx, cw, ch float32) {
@@ -39,11 +28,6 @@ func TestLiveLayer(t *testing.T) {
 			})
 		}
 	}
-	// Shown (live regions only repaint on a visible window), off screen
-	// and without taking the focus.
-	procSetWindowPos.Call(w.hwnd, 0, uintptr(int32ToUintptr(-6000)), uintptr(int32ToUintptr(-6000)), 900, 700, swpNoZOrder|swpNoActivate)
-	procShowWindow.Call(w.hwnd, 4) // SW_SHOWNOACTIVATE
-	defer procShowWindow.Call(w.hwnd, swHide)
 	w.paint()
 	if !w.hw.ready() {
 		t.Skip("no hardware target")
@@ -78,4 +62,26 @@ func TestLiveLayer(t *testing.T) {
 	}
 }
 
-func int32ToUintptr(v int32) uintptr { return uintptr(uint32(v)) }
+// offscreenWindow is a real window for tests, shown (live regions only
+// repaint on a visible window) but off screen and without taking the
+// focus; the test's goroutine stays on its thread.
+func offscreenWindow(t *testing.T) *Window {
+	t.Helper()
+	runtime.LockOSThread()
+	w, err := NewWindow("flit test window")
+	if err != nil {
+		runtime.UnlockOSThread()
+		t.Skip(err)
+	}
+	off := int32(-6000)
+	procSetWindowPos.Call(w.hwnd, 0, uintptr(uint32(off)), uintptr(uint32(off)), 900, 700, swpNoZOrder|swpNoActivate)
+	procShowWindow.Call(w.hwnd, 4) // SW_SHOWNOACTIVATE
+	t.Cleanup(func() {
+		w.stopTimers()
+		w.hw.Free()
+		delete(windowByHwnd, w.hwnd)
+		procDestroyWindow.Call(w.hwnd)
+		runtime.UnlockOSThread()
+	})
+	return w
+}

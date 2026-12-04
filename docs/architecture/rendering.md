@@ -27,6 +27,7 @@ Every frame is immediate-mode: the page is rebuilt from the app's state, laid ou
 | Detented wheel | `scrollSmoothly` → `vsyncScroll` → `stepScroll` (critically damped spring, ω = 26 rad/s, settles in about 190 ms) | display refresh, until settled | yes, every step |
 | Precision touchpad or hi-res wheel (`|delta| < 120`) | offset applied at once; frame painted at the next refresh (`frameAtRefresh` → `vsyncInput`) | display refresh while input comes | yes |
 | Selecting text near the view's edge | `vsyncSelScroll` | display refresh | yes |
+| Middle-button scrolling (click or hold; `autoscroll_windows.go`) | `vsyncAuto` → `stepAutoscroll`: speed from the pointer's distance to the origin, timed with the performance counter; the origin mark is drawn by the host over the page | display refresh, while it runs | yes |
 | Short motion (`Ctx.AnimatingFast`): button width morphs, dock slide, modal fade, the live dot's ripple, gallery glide, lightbox | `vsyncAnimate` | display refresh | yes |
 | Window show/hide fade (`transition_windows.go`) | `vsyncTransition`, layered-window alpha | display refresh | no |
 | Theme ripple | `vsyncRipple`: two bitmap brushes, no layout | display refresh | no |
