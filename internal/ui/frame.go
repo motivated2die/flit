@@ -237,11 +237,9 @@ func (f Frame) caption(c *Ctx, w float32) {
 func (f Frame) brand(c *Ctx, side float32) {
 	s := c.Px(brandFeather)
 	x, y := c.Px(20), (c.Px(brandH)-s)/2
-	fill, cuts := FeatherPolys(s, x, y)
 	tx := x + s + c.Px(10)
 	c.Draw(func(cv Canvas) {
-		cv.Polygons(fill, col(ColText))
-		cv.Polygons(cuts, col(ColSidebar))
+		DrawFeather(cv, s, x, y, col(ColText))
 		cv.Text("flit", RectF{tx, 0, side, c.Px(brandH)}, c.F(Font{Family: uiFont, Size: 17, Weight: 600}), col(ColText))
 	})
 }
@@ -737,7 +735,8 @@ func haloPixels(w, h int, fade, r float64, k color.RGBA, opacity float64) []byte
 }
 
 // FeatherPolys returns the feather mark as polygons at size s placed at
-// (x, y): the shape to fill, and the cuts to paint in the background colour.
+// (x, y), and the cuts to draw over it in the background colour (none: the
+// barbs are notched into its outline).
 func FeatherPolys(s, x, y float32) (fill, cuts [][]PointF) {
 	conv := func(p *Path) [][]PointF {
 		p = p.Transform(float64(s), float64(x), float64(y))
@@ -752,4 +751,15 @@ func FeatherPolys(s, x, y float32) (fill, cuts [][]PointF) {
 		return out
 	}
 	return conv(feather()), nil
+}
+
+// DrawFeather draws the feather mark at size s with its top left at (x, y)
+// in colour k: from its cached coverage where the canvas keeps shapes.
+func DrawFeather(cv Canvas, s, x, y float32, k ColorF) {
+	if sf, ok := cv.(shapeFiller); ok {
+		sf.FillShape("feather", s, func() [][]PointF { fill, _ := FeatherPolys(s, 0, 0); return fill }, x, y, k)
+		return
+	}
+	fill, _ := FeatherPolys(s, x, y)
+	cv.Polygons(fill, k)
 }

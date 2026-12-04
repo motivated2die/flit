@@ -53,10 +53,12 @@ const (
 	rtFillRoundedRectangle     = 19
 	rtFillEllipse              = 21
 	rtFillGeometry             = 23
+	rtFillOpacityMask          = 25
 	rtDrawText                 = 27
 	rtDrawTextLayout           = 28
 	tlSetUnderline             = 36
 	tlSetDrawingEffect         = 38
+	rtSetAntialiasMode         = 32
 	rtPushAxisAlignedClip      = 45
 	rtPopAxisAlignedClip       = 46
 	sinkAddLines               = 6
@@ -136,7 +138,8 @@ type d2d struct {
 	paraHeights                map[paraKey]float32     // ParagraphHeight results (UI thread only)
 	bitmaps                    map[string]cachedBitmap // Canvas.Bitmap's pictures (UI thread only)
 	paraLines                  map[paraKey]*TextLines
-	styledLines                map[string]*TextLines // StyledLines results
+	styledLines                map[string]*TextLines  // StyledLines results
+	masks                      map[shapeKey]shapeMask // FillShape's coverage, on the software target
 }
 
 var (
@@ -410,6 +413,7 @@ type HwndTarget struct {
 	rt      *comObj
 	brush   *comObj
 	bitmaps map[string]cachedBitmap
+	masks   map[shapeKey]shapeMask
 }
 
 // ready reports whether the render target has been created.
@@ -426,6 +430,7 @@ func (t *HwndTarget) Free() {
 		}
 		delete(t.bitmaps, k)
 	}
+	freeMasks(t.masks)
 	t.brush.release()
 	t.brush = nil
 	t.rt.release()
@@ -500,7 +505,7 @@ func (t *HwndTarget) Begin(hwnd uintptr, w, h int32, bg ColorF) (*Painter, error
 	}
 	t.rt.call(rtBeginDraw)
 	t.rt.call(rtClear, uintptr(unsafe.Pointer(&bg)))
-	return &Painter{g: g, rt: t.rt, brushObj: t.brush, bitmaps: &t.bitmaps}, nil
+	return &Painter{g: g, rt: t.rt, brushObj: t.brush, bitmaps: &t.bitmaps, masks: &t.masks}, nil
 }
 
 // CaptureBrush renders draw onto a GPU-backed offscreen ID2D1BitmapRenderTarget
@@ -586,6 +591,7 @@ type Painter struct {
 	rt       *comObj
 	brushObj *comObj
 	bitmaps  *map[string]cachedBitmap
+	masks    *map[shapeKey]shapeMask // nil: FillShape draws polygons each time
 }
 
 // Begin binds the software render target to s and clears it to transparent.
@@ -603,7 +609,7 @@ func BeginWith(s *Surface, bg ColorF) (*Painter, error) {
 	}
 	g.rt.call(rtBeginDraw)
 	g.rt.call(rtClear, uintptr(unsafe.Pointer(&bg)))
-	return &Painter{g: g, rt: g.rt, brushObj: g.brush, bitmaps: &g.bitmaps}, nil
+	return &Painter{g: g, rt: g.rt, brushObj: g.brush, bitmaps: &g.bitmaps, masks: &g.masks}, nil
 }
 
 // End finishes drawing. Returns ErrRecreateTarget on device loss.
@@ -725,8 +731,14 @@ func (p *Painter) PopClip() { p.rt.call(rtPopAxisAlignedClip) }
 
 // Polygons fills closed polygons (non-zero winding).
 func (p *Painter) Polygons(polys [][]PointF, c ColorF) {
+	fillPolygons(p.g, p.rt, polys, p.brush(c))
+}
+
+// fillPolygons fills polys on rt with brush (a new path geometry, which
+// Direct2D tessellates on the CPU each time it is drawn).
+func fillPolygons(g *d2d, rt *comObj, polys [][]PointF, brush uintptr) {
 	var path *comObj
-	if hr(p.g.factory.call(factoryCreatePathGeometry, uintptr(unsafe.Pointer(&path))), "CreatePathGeometry") != nil {
+	if hr(g.factory.call(factoryCreatePathGeometry, uintptr(unsafe.Pointer(&path))), "CreatePathGeometry") != nil {
 		return
 	}
 	defer path.release()
@@ -746,7 +758,126 @@ func (p *Painter) Polygons(polys [][]PointF, c ColorF) {
 	}
 	sink.call(sinkClose)
 	sink.release()
-	p.rt.call(rtFillGeometry, uintptr(unsafe.Pointer(path)), p.brush(c), 0)
+	rt.call(rtFillGeometry, uintptr(unsafe.Pointer(path)), brush, 0)
+}
+
+// shapeKey names a filled shape at a size (an icon), and where it sits
+// within a pixel (its coverage differs with the fraction).
+type shapeKey struct {
+	name   string
+	size   float32
+	fx, fy float32
+}
+
+// shapeMask is a shape's coverage: a premultiplied white bitmap whose top
+// left goes ox, oy pixels from the shape's origin.
+type shapeMask struct {
+	bmp          *comObj
+	ox, oy, w, h int32
+}
+
+func freeMasks(m map[shapeKey]shapeMask) {
+	for k, v := range m {
+		v.bmp.release()
+		delete(m, k)
+	}
+}
+
+// FillShape fills polys (given relative to (0, 0)) placed at (x, y) in c,
+// as Polygons would. Their coverage is drawn once into a bitmap kept on the
+// render target under name and size, then tinted into place with
+// FillOpacityMask: Direct2D's hardware target tessellates a path geometry
+// on the CPU every time it is drawn, about 0.4 ms an icon
+// (docs/research/window-rendering.md), a cached mask costs a bitmap draw.
+// The mask is rendered by the same target's compatible target, so its
+// anti-aliasing is the same as drawing the polygons directly.
+func (p *Painter) FillShape(name string, size float32, polys func() [][]PointF, x, y float32, c ColorF) {
+	ix, iy := float32(math.Floor(float64(x))), float32(math.Floor(float64(y)))
+	k := shapeKey{name, size, x - ix, y - iy}
+	m, ok := p.shapeMask(k, polys)
+	if !ok {
+		p.Polygons(translatePolygons(polys(), x, y), c)
+		return
+	}
+	if m.bmp == nil {
+		return // nothing to fill
+	}
+	dst := RectF{ix + float32(m.ox), iy + float32(m.oy), ix + float32(m.ox+m.w), iy + float32(m.oy+m.h)}
+	src := RectF{0, 0, float32(m.w), float32(m.h)}
+	p.rt.call(rtSetAntialiasMode, 1) // aliased, as FillOpacityMask requires
+	p.rt.call(rtFillOpacityMask, uintptr(unsafe.Pointer(m.bmp)), p.brush(c), 0, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&src)))
+	p.rt.call(rtSetAntialiasMode, 0) // per primitive, the default
+}
+
+// shapeMask returns k's cached coverage, making it on first use (ok false:
+// no cache on this painter, or it couldn't be made).
+func (p *Painter) shapeMask(k shapeKey, polys func() [][]PointF) (shapeMask, bool) {
+	if p.masks == nil {
+		return shapeMask{}, false
+	}
+	if m, ok := (*p.masks)[k]; ok {
+		return m, true
+	}
+	pp := polys()
+	minX, minY, maxX, maxY := float32(math.MaxFloat32), float32(math.MaxFloat32), float32(-math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, poly := range pp {
+		for _, v := range poly {
+			minX, minY, maxX, maxY = min(minX, v.X), min(minY, v.Y), max(maxX, v.X), max(maxY, v.Y)
+		}
+	}
+	if *p.masks == nil || len(*p.masks) >= 512 { // sizes come and go with DPI and zoom
+		if *p.masks != nil {
+			freeMasks(*p.masks)
+		}
+		*p.masks = map[shapeKey]shapeMask{}
+	}
+	if minX > maxX {
+		(*p.masks)[k] = shapeMask{}
+		return shapeMask{}, true
+	}
+	// A pixel of room on every side for the anti-aliased edge.
+	ox := int32(math.Floor(float64(minX+k.fx))) - 1
+	oy := int32(math.Floor(float64(minY+k.fy))) - 1
+	w := int32(math.Ceil(float64(maxX+k.fx))) + 1 - ox
+	h := int32(math.Ceil(float64(maxY+k.fy))) + 1 - oy
+	bmp, err := p.renderMask(translatePolygons(pp, k.fx-float32(ox), k.fy-float32(oy)), w, h)
+	if err != nil {
+		return shapeMask{}, false
+	}
+	m := shapeMask{bmp: bmp, ox: ox, oy: oy, w: w, h: h}
+	(*p.masks)[k] = m
+	return m, true
+}
+
+// renderMask fills polys in opaque white on a w×h premultiplied bitmap
+// compatible with p's target.
+func (p *Painter) renderMask(polys [][]PointF, w, h int32) (*comObj, error) {
+	size := struct{ W, H float32 }{float32(w), float32(h)}
+	px := struct{ W, H uint32 }{uint32(w), uint32(h)}
+	format := struct{ Format, Alpha uint32 }{dxgiFormatB8G8R8A8UNorm, d2dAlphaModePremultiplied}
+	var compat *comObj
+	if err := hr(p.rt.call(rtCreateCompatRenderTarget, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&px)), uintptr(unsafe.Pointer(&format)), 0, uintptr(unsafe.Pointer(&compat))), "CreateCompatibleRenderTarget"); err != nil {
+		return nil, err
+	}
+	defer compat.release()
+	white := ColorF{1, 1, 1, 1}
+	var brush *comObj
+	if err := hr(compat.call(rtCreateSolidColorBrush, uintptr(unsafe.Pointer(&white)), 0, uintptr(unsafe.Pointer(&brush))), "CreateSolidColorBrush"); err != nil {
+		return nil, err
+	}
+	defer brush.release()
+	compat.call(rtBeginDraw)
+	clearTo := ColorF{}
+	compat.call(rtClear, uintptr(unsafe.Pointer(&clearTo)))
+	fillPolygons(p.g, compat, polys, uintptr(unsafe.Pointer(brush)))
+	if err := hr(compat.call(rtEndDraw, 0, 0), "EndDraw"); err != nil {
+		return nil, err
+	}
+	var bmp *comObj
+	if err := hr(compat.call(bmprtGetBitmap, uintptr(unsafe.Pointer(&bmp))), "GetBitmap"); err != nil {
+		return nil, err
+	}
+	return bmp, nil
 }
 
 // NotchShape fills a top-attached notch blob spanning [l, r] × [t, b] with

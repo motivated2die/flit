@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -159,51 +160,68 @@ func frameOf(a *App) ui.Frame {
 // BenchmarkFrame scrolls each page 40 px a frame (wrapping at its end), as
 // a wheel turn does, and reports Build, layout and paint per frame. It runs
 // at 960×660 at 150% (a common laptop) over 40 people and 120 encrypted
-// meetings, the newest 400 paragraphs long.
+// meetings, the newest 400 paragraphs long. Painting goes to a hidden
+// window's hardware target as the window's does (gpu: the CPU's part of
+// the frame), and to the software target (cpu: everything on the CPU, as
+// the fallback and the notch draw).
 func BenchmarkFrame(b *testing.B) {
 	a := perfApp(b, perfData{people: 40, sessions: 120, paras: 400, encrypt: true})
 	for _, sc := range perfScenes(a) {
-		b.Run(sc.name, func(b *testing.B) {
-			a.page, a.peopleSearch, a.search, a.tsQuery = pageHome, "", "", ""
-			sc.setup(a)
-			fb, err := ui.NewFrameBench(1440, 990, 1.5)
-			if err != nil {
-				b.Skip(err)
-			}
-			defer fb.Free()
-			id := ui.FrameScrollID(a.page)
-			var build, layout, paint time.Duration
-			var worst time.Duration
-			frame := func() {
-				t0 := time.Now()
-				f := frameOf(a)
-				bt := time.Since(t0)
-				ft, c, err := fb.Frame(f, time.Now())
+		for _, target := range []string{"gpu", "cpu"} {
+			b.Run(sc.name+"/"+target, func(b *testing.B) {
+				runtime.LockOSThread()
+				defer runtime.UnlockOSThread()
+				a.page, a.peopleSearch, a.search, a.tsQuery = pageHome, "", "", ""
+				sc.setup(a)
+				fb, err := ui.NewFrameBench(1440, 990, 1.5)
 				if err != nil {
-					b.Fatal(err)
+					b.Skip(err)
 				}
-				build, layout, paint = build+bt, layout+ft.Layout, paint+ft.Paint
-				worst = max(worst, bt+ft.Layout+ft.Paint)
-				if m := ui.MaxScroll(c, id); m > 0 {
-					fb.Scroll[id] += 60 // 40 logical px at 150%
-					if fb.Scroll[id] > m {
-						fb.Scroll[id] = 0
+				defer fb.Free()
+				if target == "gpu" {
+					if err := fb.UseWindow(); err != nil {
+						b.Skip(err)
 					}
 				}
-			}
-			frame() // caches warm, as after the page's first frame
-			build, layout, paint, worst = 0, 0, 0, 0
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				frame()
-			}
-			n := float64(b.N)
-			b.ReportMetric(float64(build.Microseconds())/n/1000, "build-ms")
-			b.ReportMetric(float64(layout.Microseconds())/n/1000, "layout-ms")
-			b.ReportMetric(float64(paint.Microseconds())/n/1000, "paint-ms")
-			b.ReportMetric(float64(worst.Microseconds())/1000, "worst-ms")
-		})
+				benchScroll(b, a, fb)
+			})
+		}
 	}
+}
+
+// benchScroll runs b.N frames of a's page on fb, scrolling as it goes.
+func benchScroll(b *testing.B, a *App, fb *ui.FrameBench) {
+	id := ui.FrameScrollID(a.page)
+	var build, layout, paint, end, worst time.Duration
+	frame := func() {
+		t0 := time.Now()
+		f := frameOf(a)
+		bt := time.Since(t0)
+		ft, c, err := fb.Frame(f, time.Now())
+		if err != nil {
+			b.Fatal(err)
+		}
+		build, layout, paint, end = build+bt, layout+ft.Layout, paint+ft.Paint, end+ft.End
+		worst = max(worst, bt+ft.Layout+ft.Paint+ft.End)
+		if m := ui.MaxScroll(c, id); m > 0 {
+			fb.Scroll[id] += 60 // 40 logical px at 150%
+			if fb.Scroll[id] > m {
+				fb.Scroll[id] = 0
+			}
+		}
+	}
+	frame() // caches warm, as after the page's first frame
+	build, layout, paint, end, worst = 0, 0, 0, 0, 0
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		frame()
+	}
+	n := float64(b.N)
+	b.ReportMetric(float64(build.Microseconds())/n/1000, "build-ms")
+	b.ReportMetric(float64(layout.Microseconds())/n/1000, "layout-ms")
+	b.ReportMetric(float64(paint.Microseconds())/n/1000, "paint-ms")
+	b.ReportMetric(float64(end.Microseconds())/n/1000, "end-ms")
+	b.ReportMetric(float64(worst.Microseconds())/1000, "worst-ms")
 }
 
 // TestFramesReadNothingFromDisk: once a page has been shown, its frames

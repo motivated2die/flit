@@ -10,9 +10,9 @@ import (
 // so a benchmark can scroll a page frame by frame. Benchmarks and flitdev
 // use it; the window doesn't.
 //
-// Painting goes to the software DC render target: text shaping and
-// geometry building cost the same on the CPU as on the window's hardware
-// target, rasterising costs more here than on the GPU.
+// Painting goes to the software DC render target, or with UseWindow to a
+// hidden window's hardware target, as the window paints: the CPU's part of
+// a GPU frame (text shaping, geometry, submitting the drawing).
 type FrameBench struct {
 	W, H   int32
 	Scale  float32
@@ -21,11 +21,15 @@ type FrameBench struct {
 
 	m    Metrics
 	surf *Surface
+	win  *Window // UseWindow: paint on its hardware target
 }
 
-// FrameTimes is one frame's cost by phase.
+// FrameTimes is one frame's cost by phase: Paint replays the drawing
+// (DirectWrite shaping, geometry, Direct2D's command recording); End is
+// EndDraw (the software target rasterises there; the hardware target
+// flushes to the GPU and presents, which may wait for the display).
 type FrameTimes struct {
-	Layout, Paint time.Duration
+	Layout, Paint, End time.Duration
 }
 
 // NewFrameBench makes a w×h device-pixel bench at scale.
@@ -41,10 +45,32 @@ func NewFrameBench(w, h int32, scale float32) (*FrameBench, error) {
 	return &FrameBench{W: w, H: h, Scale: scale, Scroll: map[string]float32{}, m: m, surf: s}, nil
 }
 
-// Free releases the surface.
+// UseWindow paints on a hidden window's hardware render target from now
+// on (the calling goroutine should stay on its OS thread).
+func (b *FrameBench) UseWindow() error {
+	w, err := NewWindow("flit frame bench")
+	if err != nil {
+		return err
+	}
+	b.win = w
+	p, err := w.hw.Begin(w.hwnd, b.W, b.H, col(ColBase))
+	if err != nil {
+		b.Free()
+		return err
+	}
+	return p.End()
+}
+
+// Free releases the surface and the window.
 func (b *FrameBench) Free() {
 	b.surf.Free()
 	b.surf = nil
+	if w := b.win; w != nil {
+		w.hw.Free()
+		delete(windowByHwnd, w.hwnd)
+		procDestroyWindow.Call(w.hwnd)
+		b.win = nil
+	}
 }
 
 // Layout lays f out as a window's paint would, at time now.
@@ -61,21 +87,34 @@ func (b *FrameBench) Layout(f Frame, now time.Time) *Ctx {
 
 // Paint draws a laid-out pass.
 func (b *FrameBench) Paint(c *Ctx) error {
-	p, err := BeginWith(b.surf, col(ColBase))
-	if err != nil {
-		return err
-	}
-	c.Paint(p)
-	return p.End()
+	_, _, err := b.paint(c)
+	return err
 }
 
-// Frame lays out and paints f, timing both.
+func (b *FrameBench) paint(c *Ctx) (draw, end time.Duration, err error) {
+	var p *Painter
+	if w := b.win; w != nil {
+		p, err = w.hw.Begin(w.hwnd, b.W, b.H, col(ColBase))
+	} else {
+		p, err = BeginWith(b.surf, col(ColBase))
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	t0 := time.Now()
+	c.Paint(p)
+	t1 := time.Now()
+	err = p.End()
+	return t1.Sub(t0), time.Since(t1), err
+}
+
+// Frame lays out and paints f, timing each phase.
 func (b *FrameBench) Frame(f Frame, now time.Time) (FrameTimes, *Ctx, error) {
 	t0 := time.Now()
 	c := b.Layout(f, now)
-	t1 := time.Now()
-	err := b.Paint(c)
-	return FrameTimes{Layout: t1.Sub(t0), Paint: time.Since(t1)}, c, err
+	lt := time.Since(t0)
+	draw, end, err := b.paint(c)
+	return FrameTimes{Layout: lt, Paint: draw, End: end}, c, err
 }
 
 // MaxScroll is how far scroll area id can scroll in pass c (0: not there).
