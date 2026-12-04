@@ -511,6 +511,11 @@ type HwndTarget struct {
 	brush   *comObj
 	bitmaps map[string]cachedBitmap
 	masks   map[shapeKey]shapeMask
+	// layer holds the last full frame while live regions are on screen
+	// (BeginLayer): a compatible render target, sharing rt's resources,
+	// and a brush that fills with its bitmap.
+	layer, layerBrush *comObj
+	layerW, layerH    uint32
 }
 
 // ready reports whether the render target has been created.
@@ -528,6 +533,7 @@ func (t *HwndTarget) Free() {
 		delete(t.bitmaps, k)
 	}
 	freeMasks(t.masks)
+	t.FreeLayer()
 	t.brush.release()
 	t.brush = nil
 	t.rt.release()
@@ -603,6 +609,70 @@ func (t *HwndTarget) Begin(hwnd uintptr, w, h int32, bg ColorF) (*Painter, error
 	t.rt.call(rtBeginDraw)
 	t.rt.call(rtClear, uintptr(unsafe.Pointer(&bg)))
 	return &Painter{g: g, rt: t.rt, brushObj: t.brush, bitmaps: &t.bitmaps, masks: &t.masks}, nil
+}
+
+// FreeLayer releases the layer (no live regions on screen any more).
+func (t *HwndTarget) FreeLayer() {
+	t.layerBrush.release()
+	t.layer.release()
+	t.layer, t.layerBrush, t.layerW, t.layerH = nil, nil, 0, 0
+}
+
+// BeginLayer starts drawing a full frame into the layer, made or remade at
+// the target's size, cleared to bg. After its End, DrawLayer puts it on the
+// window. The target must have been begun at this size before (Begin).
+func (t *HwndTarget) BeginLayer(bg ColorF) (*Painter, error) {
+	if !t.ready() {
+		return nil, errors.New("hardware render target not ready")
+	}
+	g, err := getD2D()
+	if err != nil {
+		return nil, err
+	}
+	if t.layer != nil && (t.layerW != t.w || t.layerH != t.h) {
+		t.FreeLayer()
+	}
+	if t.layer == nil {
+		size := struct{ W, H float32 }{float32(t.w), float32(t.h)}
+		px := struct{ W, H uint32 }{t.w, t.h}
+		var layer *comObj
+		if err := hr(t.rt.call(rtCreateCompatRenderTarget, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&px)), 0, 0, uintptr(unsafe.Pointer(&layer))), "CreateCompatibleRenderTarget"); err != nil {
+			return nil, err
+		}
+		layer.call(rtSetTextAntialiasMode, d2dTextAntialiasGrayscale)
+		var bmp *comObj
+		if err := hr(layer.call(bmprtGetBitmap, uintptr(unsafe.Pointer(&bmp))), "GetBitmap"); err != nil {
+			layer.release()
+			return nil, err
+		}
+		bbp := struct{ ExtendX, ExtendY, Interp uint32 }{0, 0, 0} // clamp, nearest: copied 1:1
+		bp := struct {
+			Opacity float32
+			M       [6]float32
+		}{1, [6]float32{1, 0, 0, 1, 0, 0}}
+		var brush *comObj
+		err := hr(t.rt.call(rtCreateBitmapBrush, uintptr(unsafe.Pointer(bmp)), uintptr(unsafe.Pointer(&bbp)), uintptr(unsafe.Pointer(&bp)), uintptr(unsafe.Pointer(&brush))), "CreateBitmapBrush")
+		bmp.release() // the brush holds it
+		if err != nil {
+			layer.release()
+			return nil, err
+		}
+		t.layer, t.layerBrush, t.layerW, t.layerH = layer, brush, t.w, t.h
+	}
+	t.layer.call(rtBeginDraw)
+	t.layer.call(rtClear, uintptr(unsafe.Pointer(&bg)))
+	// Resources made by a compatible target's parent work on it, and the
+	// other way round: brush, bitmaps and masks are shared with the window's.
+	return &Painter{g: g, rt: t.layer, brushObj: t.brush, bitmaps: &t.bitmaps, masks: &t.masks}, nil
+}
+
+// DrawLayer fills the window's target (between Begin and End) with the
+// layer's last frame.
+func (p *Painter) DrawLayer(t *HwndTarget) {
+	if t.layerBrush != nil {
+		r := RectF{0, 0, float32(t.layerW), float32(t.layerH)}
+		p.rt.call(rtFillRectangle, uintptr(unsafe.Pointer(&r)), uintptr(unsafe.Pointer(t.layerBrush)))
+	}
 }
 
 // CaptureBrush renders draw onto a GPU-backed offscreen ID2D1BitmapRenderTarget

@@ -308,7 +308,12 @@ func (h *host) paint() {
 	p, err := h.hw.Begin(h.hwnd, cw, ch, h.bg)
 	switch {
 	case err == nil:
-		c.Paint(p)
+		if len(c.live) > 0 && h.paintThroughLayer(c, p) {
+			// drawn into the layer, and the layer onto the window
+		} else {
+			h.hw.FreeLayer()
+			c.Paint(p)
+		}
 		err = p.End()
 		if errors.Is(err, ErrRecreateTarget) {
 			h.hw.Free()
@@ -349,6 +354,26 @@ func (h *host) paint() {
 	if w := c.WantScroll; w != nil && math.Abs(float64(w.To-h.scroll[w.ID])) >= 1 {
 		h.scrollSmoothly(w.ID, w.To)
 	}
+}
+
+// paintThroughLayer paints pass c into the hardware target's layer and
+// the layer onto p (the window's target, begun), so live regions can be
+// repainted alone over it at the display's rate (paintLive): replaying
+// the whole frame for them cost about as much as a full paint. False if
+// the layer couldn't be used (c is then to be painted directly).
+func (h *host) paintThroughLayer(c *Ctx, p *Painter) bool {
+	lp, err := h.hw.BeginLayer(h.bg)
+	if err != nil {
+		h.hw.FreeLayer()
+		return false
+	}
+	c.Paint(lp)
+	if err := lp.End(); err != nil {
+		h.hw.FreeLayer()
+		return false
+	}
+	p.DrawLayer(&h.hw)
+	return true
 }
 
 // setVsync toggles one VSync reason bit, starting the DWM pacer on the first
@@ -470,7 +495,18 @@ func (h *host) paintLive() {
 			}
 			return
 		}
-		c.Paint(p)
+		if h.hw.layer != nil {
+			// The last full frame from the layer, then only the live
+			// regions (each paints all of its rectangle) over it.
+			p.DrawLayer(&h.hw)
+			for _, a := range c.live {
+				p.PushClip(a.r)
+				a.draw(p, c.Now)
+				p.PopClip()
+			}
+		} else {
+			c.Paint(p)
+		}
 		if err := p.End(); errors.Is(err, ErrRecreateTarget) {
 			h.hw.Free()
 			h.Invalidate()
