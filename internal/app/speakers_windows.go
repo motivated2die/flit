@@ -495,7 +495,7 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 		}
 	case s.Meta.SpeakersError != "":
 		hint = "Telling the speakers apart failed: " + s.Meta.SpeakersError
-	case s.Meta.Speakers == 0 && s.Meta.MeSpeakers == 0 && (s.HasTrack("them") || s.HasTrack("me")):
+	case s.Meta.Speakers == 0 && s.Meta.MeSpeakers == 0 && a.hasAudio(s):
 		hint = "Each track is one speaker here. Analyzing the audio again tells up to four people apart per track (about 2 minutes per hour of audio on CPU)."
 	}
 	items = append(items, ui.Para{Text: hint, Muted: true, Small: true})
@@ -506,7 +506,7 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 // Speakers caption; nil when there is no audio or it is busy.
 func (a *App) analyzeLink(s *session.Session) ui.Node {
 	busy := a.finding != nil || a.matching || (a.working != nil && a.working.Dir == s.Dir)
-	if (!s.HasTrack("them") && !s.HasTrack("me")) || busy {
+	if !a.hasAudio(s) || busy { // cached: this is built every frame
 		return nil
 	}
 	label := "Analyze speakers"

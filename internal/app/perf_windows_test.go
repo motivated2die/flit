@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -189,11 +190,15 @@ func BenchmarkFrame(b *testing.B) {
 	}
 }
 
-// benchScroll runs b.N frames of a's page on fb, scrolling as it goes.
+// benchScroll runs b.N frames of a's page on fb, scrolling as it goes, and
+// reports each phase's mean and the frame time's 99th percentile and
+// maximum. FLIT_BENCH_SLOW=ms logs the phases of frames slower than that.
 func benchScroll(b *testing.B, a *App, fb *ui.FrameBench) {
 	id := ui.FrameScrollID(a.page)
-	var build, layout, paint, end, worst time.Duration
-	frame := func() {
+	var build, layout, paint, end time.Duration
+	var frames []time.Duration
+	slow, _ := strconv.ParseFloat(os.Getenv("FLIT_BENCH_SLOW"), 64)
+	frame := func(i int) {
 		t0 := time.Now()
 		f := frameOf(a)
 		bt := time.Since(t0)
@@ -202,7 +207,11 @@ func benchScroll(b *testing.B, a *App, fb *ui.FrameBench) {
 			b.Fatal(err)
 		}
 		build, layout, paint, end = build+bt, layout+ft.Layout, paint+ft.Paint, end+ft.End
-		worst = max(worst, bt+ft.Layout+ft.Paint+ft.End)
+		total := bt + ft.Layout + ft.Paint + ft.End
+		frames = append(frames, total)
+		if slow > 0 && total > time.Duration(slow*float64(time.Millisecond)) {
+			b.Logf("frame %d at %.0f px: build %v layout %v paint %v end %v", i, fb.Scroll[id], bt, ft.Layout, ft.Paint, ft.End)
+		}
 		if m := ui.MaxScroll(c, id); m > 0 {
 			fb.Scroll[id] += 60 // 40 logical px at 150%
 			if fb.Scroll[id] > m {
@@ -210,18 +219,21 @@ func benchScroll(b *testing.B, a *App, fb *ui.FrameBench) {
 			}
 		}
 	}
-	frame() // caches warm, as after the page's first frame
-	build, layout, paint, end, worst = 0, 0, 0, 0, 0
+	frame(-1) // caches warm, as after the page's first frame
+	build, layout, paint, end, frames = 0, 0, 0, 0, nil
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		frame()
+		frame(i)
 	}
 	n := float64(b.N)
-	b.ReportMetric(float64(build.Microseconds())/n/1000, "build-ms")
-	b.ReportMetric(float64(layout.Microseconds())/n/1000, "layout-ms")
-	b.ReportMetric(float64(paint.Microseconds())/n/1000, "paint-ms")
-	b.ReportMetric(float64(end.Microseconds())/n/1000, "end-ms")
-	b.ReportMetric(float64(worst.Microseconds())/1000, "worst-ms")
+	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+	b.ReportMetric(ms(build)/n, "build-ms")
+	b.ReportMetric(ms(layout)/n, "layout-ms")
+	b.ReportMetric(ms(paint)/n, "paint-ms")
+	b.ReportMetric(ms(end)/n, "end-ms")
+	sort.Slice(frames, func(i, j int) bool { return frames[i] < frames[j] })
+	b.ReportMetric(ms(frames[len(frames)*99/100]), "p99-ms")
+	b.ReportMetric(ms(frames[len(frames)-1]), "max-ms")
 }
 
 // TestFramesReadNothingFromDisk: once a page has been shown, its frames

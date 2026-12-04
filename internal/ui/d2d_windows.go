@@ -140,6 +140,8 @@ type d2d struct {
 	paraLines                  map[paraKey]*TextLines
 	styledLines                map[string]*TextLines  // StyledLines results
 	masks                      map[shapeKey]shapeMask // FillShape's coverage, on the software target
+	layouts                    layoutCache            // text layouts for drawing and measuring
+	widths                     map[fmtKey2]float32    // Measure results
 }
 
 var (
@@ -250,17 +252,13 @@ type paraKey struct {
 }
 
 func (g *d2d) paragraphHeight(s string, f Font, width float32) float32 {
-	tf, err := g.formatFor(fmtKey{Font: f, wrap: true})
-	if err != nil || s == "" {
+	if s == "" {
 		return 0
 	}
-	u := utf16Units(s)
-	var tl *comObj
-	if hr(g.dwrite.call(dwCreateTextLayout, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(tf)),
-		f32(width), f32(1e6), uintptr(unsafe.Pointer(&tl))), "CreateTextLayout") != nil {
+	tl := g.textLayout(s, fmtKey{Font: f, wrap: true}, width, 0)
+	if tl == nil {
 		return 0
 	}
-	defer tl.release()
 	var m struct {
 		Left, Top, Width, WidthTrailing, Height, LayoutW, LayoutH float32
 		MaxBidi, Lines                                            uint32
@@ -288,18 +286,97 @@ func (g *d2d) ParagraphLines(s string, f Font, width float32) *TextLines {
 }
 
 func (g *d2d) paragraphLines(s string, f Font, width float32) *TextLines {
-	tf, err := g.formatFor(fmtKey{Font: f, wrap: true})
-	if err != nil || s == "" {
+	if s == "" {
 		return &TextLines{}
+	}
+	tl := g.textLayout(s, fmtKey{Font: f, wrap: true}, width, 0)
+	if tl == nil {
+		return &TextLines{}
+	}
+	return layoutLines(tl, s, utf16Index(s, len(s)))
+}
+
+// layoutKey is a text layout's text, format and box: h 0 for a wrapped
+// paragraph, whose box height doesn't change it (top-aligned, no clipping,
+// no trimming), so measuring and drawing share it.
+type layoutKey struct {
+	s    string
+	k    fmtKey
+	w, h float32
+}
+
+// layoutCache keeps DirectWrite text layouts between frames: shaping the
+// text again for every draw (what DrawText does) was most of a frame's
+// text cost. Two generations: layouts used since the last turnover stay,
+// the rest are released at the next one, so what is on screen is kept
+// and the cache stays bounded: layoutsMax entries or layoutUnitsMax bytes of
+// text per generation. A layout holds about 22 bytes of private memory a
+// character (5.5 KB for a 250-character paragraph, measured), so at most
+// about 6 MB.
+type layoutCache struct {
+	cur, old map[layoutKey]*comObj
+	units    int
+}
+
+const (
+	layoutsMax     = 512
+	layoutUnitsMax = 1 << 17
+)
+
+// textLayout returns the kept layout of s in format k in a w×h box (h 0:
+// a wrapped paragraph), making it if needed; nil if it can't be made. The
+// layout belongs to the cache: callers don't release it, nor keep it past
+// the next textLayout call.
+func (g *d2d) textLayout(s string, k fmtKey, w, h float32) *comObj {
+	key := layoutKey{s, k, w, h}
+	c := &g.layouts
+	if tl := c.cur[key]; tl != nil {
+		return tl
+	}
+	if tl := c.old[key]; tl != nil {
+		delete(c.old, key)
+		c.add(key, tl)
+		return tl
+	}
+	tf, err := g.formatFor(k)
+	if err != nil || s == "" || w < 0 || h < 0 {
+		return nil
+	}
+	boxH := h
+	if h == 0 {
+		boxH = 1e6
 	}
 	u := utf16Units(s)
 	var tl *comObj
 	if hr(g.dwrite.call(dwCreateTextLayout, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(tf)),
-		f32(width), f32(1e6), uintptr(unsafe.Pointer(&tl))), "CreateTextLayout") != nil {
-		return &TextLines{}
+		f32(w), f32(boxH), uintptr(unsafe.Pointer(&tl))), "CreateTextLayout") != nil {
+		return nil
 	}
-	defer tl.release()
-	return layoutLines(tl, s, len(u)-1)
+	c.add(key, tl)
+	return tl
+}
+
+// add keeps tl in the current generation, turning generations over first
+// if it is full.
+func (c *layoutCache) add(key layoutKey, tl *comObj) {
+	if c.cur == nil || len(c.cur) >= layoutsMax || c.units >= layoutUnitsMax {
+		for _, old := range c.old {
+			old.release()
+		}
+		c.old, c.cur, c.units = c.cur, map[layoutKey]*comObj{}, 0
+	}
+	c.cur[key] = tl
+	c.units += len(key.s)
+}
+
+// free releases every kept layout.
+func (c *layoutCache) free() {
+	for _, m := range []map[layoutKey]*comObj{c.cur, c.old} {
+		for _, tl := range m {
+			tl.release()
+		}
+	}
+	c.cur, c.old, c.units = nil, nil, 0
 }
 
 // layoutLines reads a text layout's lines and caret stops (s is its text,
@@ -349,8 +426,28 @@ func D2DMetrics() (Metrics, error) {
 	return g, nil
 }
 
-// Measure returns the width of s in f, in pixels.
+// fmtKey2 is a string in a font (Measure's cache).
+type fmtKey2 struct {
+	s string
+	f Font
+}
+
+// Measure returns the width of s in f, in pixels (kept: buttons, labels and
+// fields measure their text on every frame).
 func (g *d2d) Measure(s string, f Font) float32 {
+	k := fmtKey2{s, f}
+	if w, ok := g.widths[k]; ok {
+		return w
+	}
+	w := g.measure(s, f)
+	if g.widths == nil || len(g.widths) > 8192 {
+		g.widths = map[fmtKey2]float32{}
+	}
+	g.widths[k] = w
+	return w
+}
+
+func (g *d2d) measure(s string, f Font) float32 {
 	tf, err := g.format(f)
 	if err != nil || s == "" {
 		return 0
@@ -641,10 +738,20 @@ func (p *Painter) Circle(cx, cy, r float32, c ColorF) {
 	p.rt.call(rtFillEllipse, uintptr(unsafe.Pointer(&e)), p.brush(c))
 }
 
-// Text draws s in r.
+// Text draws s in r: one line, centred vertically, clipped to r. It draws
+// a kept layout for r's size (what DrawText makes and throws away).
 func (p *Painter) Text(s string, r RectF, f Font, c ColorF) {
+	if s == "" {
+		return
+	}
+	if r.H() > 0 { // (h 0 would mean a paragraph's box)
+		if tl := p.g.textLayout(s, fmtKey{Font: f}, r.W(), r.H()); tl != nil {
+			p.rt.call(rtDrawTextLayout, pt(r.L, r.T), uintptr(unsafe.Pointer(tl)), p.brush(c), 2 /* clip */)
+			return
+		}
+	}
 	tf, err := p.g.format(f)
-	if err != nil || s == "" {
+	if err != nil {
 		return
 	}
 	u := utf16Units(s)
@@ -652,10 +759,18 @@ func (p *Painter) Text(s string, r RectF, f Font, c ColorF) {
 		uintptr(unsafe.Pointer(&r)), p.brush(c), 2 /* clip */, 0)
 }
 
-// Paragraph draws s wrapped to r's width, from r's top.
+// Paragraph draws s wrapped to r's width, from r's top (a kept layout,
+// shared with ParagraphHeight and ParagraphLines).
 func (p *Painter) Paragraph(s string, r RectF, f Font, c ColorF) {
+	if s == "" {
+		return
+	}
+	if tl := p.g.textLayout(s, fmtKey{Font: f, wrap: true}, r.W(), 0); tl != nil {
+		p.rt.call(rtDrawTextLayout, pt(r.L, r.T), uintptr(unsafe.Pointer(tl)), p.brush(c), 0)
+		return
+	}
 	tf, err := p.g.formatFor(fmtKey{Font: f, wrap: true})
-	if err != nil || s == "" {
+	if err != nil {
 		return
 	}
 	u := utf16Units(s)
