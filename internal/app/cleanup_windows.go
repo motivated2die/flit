@@ -32,32 +32,79 @@ type usage struct {
 }
 
 func (a *App) countUsage() {
-	var u usage
-	now := time.Now()
+	a.usage = a.usageCount()()
+	a.usageKnown = true
+}
+
+// countUsageSoon counts usage off the UI thread (opening Settings walked
+// every file of every recording before the page could show) and repaints
+// when it is done; the page shows the last count meanwhile. The first count,
+// or one without a tray to post back through (tests), is done at once.
+func (a *App) countUsageSoon() {
+	post := a.postLater()
+	if post == nil || !a.usageKnown {
+		a.countUsage()
+		return
+	}
+	if a.usageBusy {
+		a.usageAgain = true
+		return
+	}
+	a.usageBusy = true
+	count := a.usageCount()
+	go func() {
+		u := count()
+		post(func() {
+			a.usageBusy = false
+			a.usage = u
+			if a.usageAgain {
+				a.usageAgain = false
+				a.countUsageSoon()
+			}
+			a.invalidate()
+		})
+	}()
+}
+
+// usageCount takes what counting usage needs from the app's state (on the
+// UI thread) and returns the counting itself, which only reads the disk.
+func (a *App) usageCount() func() usage {
+	type rec struct {
+		s       *session.Session // only its Dir is read
+		ready   bool
+		started time.Time
+	}
+	var recs []rec
 	for _, s := range a.sessions {
-		if a.busyWith(s) {
-			continue
-		}
-		size := dirSize(s.Dir)
-		u.recordings += size
-		u.recordingsN++
-		audio := audioSize(s)
-		if audio == 0 || s.Meta.State != session.Ready {
-			continue
-		}
-		u.allAudio += audio
-		u.allAudioN++
-		if now.Sub(s.Meta.Started) > oldAudioAge {
-			u.oldAudio += audio
-			u.oldAudioN++
+		if !a.busyWith(s) {
+			recs = append(recs, rec{s, s.Meta.State == session.Ready, s.Meta.Started})
 		}
 	}
-	u.models = dirSize(modelsDir(a.dataDir)) + dirSize(speakerid.RuntimeRoot(a.dataDir))
+	var u usage
 	for _, p := range a.peopleLib().People {
 		u.peopleN++
 		u.fpsN += len(p.Fingerprints)
 	}
-	a.usage = u
+	models, runtimes := modelsDir(a.dataDir), speakerid.RuntimeRoot(a.dataDir)
+	now := time.Now()
+	return func() usage {
+		for _, r := range recs {
+			u.recordings += dirSize(r.s.Dir)
+			u.recordingsN++
+			audio := audioSize(r.s)
+			if audio == 0 || !r.ready {
+				continue
+			}
+			u.allAudio += audio
+			u.allAudioN++
+			if now.Sub(r.started) > oldAudioAge {
+				u.oldAudio += audio
+				u.oldAudioN++
+			}
+		}
+		u.models = dirSize(models) + dirSize(runtimes)
+		return u
+	}
 }
 
 func audioSize(s *session.Session) int64 {

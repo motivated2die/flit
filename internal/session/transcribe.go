@@ -387,6 +387,7 @@ func (s *Session) Names() transcript.Names {
 		return n.Clone()
 	}
 	gen := namesGeneration()
+	stamp := stampOf(path) // before reading: a change after it shows as a new stamp
 	var n transcript.Names
 	b, err := vault.ReadFile(path)
 	switch {
@@ -395,7 +396,7 @@ func (s *Session) Names() transcript.Names {
 	case !errors.Is(err, fs.ErrNotExist):
 		return n // locked or unreadable: try again next time
 	}
-	keepNames(path, n, gen)
+	keepNames(path, n, stamp, gen)
 	return n.Clone()
 }
 
@@ -445,7 +446,7 @@ func (s *Session) saveNames(n transcript.Names) error {
 	// leaves them out).
 	var saved transcript.Names
 	if json.Unmarshal(b, &saved) == nil {
-		keepNames(path, saved, gen)
+		keepNames(path, saved, stampOf(path), gen)
 	}
 	return nil
 }

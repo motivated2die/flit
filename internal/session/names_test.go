@@ -73,21 +73,28 @@ func TestNamesKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := s.Names()
-	ForgetNames()
+	Forget()
 	fresh := s.Names()
 	if !reflect.DeepEqual(kept, fresh) || kept.Speakers != nil || kept.MeSpeakers != nil {
 		t.Fatalf("kept %+v, fresh read %+v", kept, fresh)
 	}
 
 	// A change to the file outside saveNames (an import) shows after
-	// ForgetNames, as the app calls it when reloading sessions.
+	// RevalidateNames, as the app calls it when reloading sessions; an
+	// unchanged file stays kept.
+	reads = vault.ReadFileCalls()
+	RevalidateNames()
+	s.Names()
+	if vault.ReadFileCalls() != reads {
+		t.Fatal("RevalidateNames dropped names whose file didn't change")
+	}
 	b, _ := json.Marshal(transcript.Names{Them: "Customer"})
 	if err := os.WriteFile(s.Path(SpeakersFile), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ForgetNames()
+	RevalidateNames()
 	if s.Names().Them != "Customer" {
-		t.Fatal("ForgetNames didn't drop the kept names")
+		t.Fatal("RevalidateNames kept names whose file changed")
 	}
 }
 
@@ -112,8 +119,14 @@ func TestNamesNotKeptWhileLocked(t *testing.T) {
 	if err := s.saveNames(transcript.Names{Them: "Customer"}); err != nil {
 		t.Fatal(err)
 	}
+	if s.Names().Them != "Customer" { // kept while unlocked
+		t.Fatal("names not kept")
+	}
 	unreg()
-	ForgetNames()
+	if n := s.Names(); n.Them != "" {
+		t.Fatalf("kept names served while locked: %+v", n)
+	}
+	Forget()
 	if n := s.Names(); n.Them != "" {
 		t.Fatalf("read without the vault: %+v", n)
 	}
@@ -121,5 +134,35 @@ func TestNamesNotKeptWhileLocked(t *testing.T) {
 	defer unreg()
 	if n := s.Names(); n.Them != "Customer" {
 		t.Fatalf("the locked read was remembered: %+v", n)
+	}
+}
+
+// TestMetaKept: listing sessions again reads no meta file that didn't
+// change, still gives each Session its own Meta, and sees a change.
+func TestMetaKept(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Now()
+	for i := 0; i < 3; i++ {
+		if _, err := Create(dir, Meta{Language: "en", Started: at.Add(time.Duration(i) * time.Hour), State: Ready, Devices: []DeviceUse{{}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := List(dir)
+	reads := vault.ReadFileCalls()
+	second := List(dir)
+	if d := vault.ReadFileCalls() - reads; d != 0 || len(second) != 3 {
+		t.Fatalf("listing again read %d files, found %d sessions", d, len(second))
+	}
+	second[0].Meta.Title = "Changed in memory"
+	second[0].Meta.Devices[0].Device = "changed"
+	if again := List(dir); again[0].Meta.Title != "" || again[0].Meta.Devices[0].Device != "" || first[0].Meta.Devices[0].Device != "" {
+		t.Fatal("sessions share their Meta")
+	}
+	second[1].Meta.Title = "Renamed"
+	if err := second[1].Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := List(dir)[1].Meta.Title; got != "Renamed" {
+		t.Fatalf("a saved change wasn't read: %q", got)
 	}
 }

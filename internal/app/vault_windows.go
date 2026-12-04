@@ -312,6 +312,7 @@ func (a *App) runImportArchive() {
 			}
 			a.vault = v
 			a.vaultState = vaultUnlocked
+			session.Forget() // the imported folder replaced what was kept of the old one
 			a.importCode = ""
 			a.importZipPath = ""
 			a.importErr = ""

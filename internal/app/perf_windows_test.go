@@ -236,6 +236,67 @@ func benchScroll(b *testing.B, a *App, fb *ui.FrameBench) {
 	b.ReportMetric(ms(frames[len(frames)-1]), "max-ms")
 }
 
+// BenchmarkNavigate switches page on every frame (Home, Meetings, People,
+// Calendar, Settings, a long recording, Audio's neighbour Debug), as
+// clicking through the sidebar does, on one hardware target kept between
+// frames as the window's is. The first pass over each page is not timed.
+// click-ms is what navigating does before the frame (go_); p50/p99/max are
+// the click and the frame together.
+func BenchmarkNavigate(b *testing.B) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	a := perfApp(b, perfData{people: 40, sessions: 120, paras: 400, encrypt: true})
+	pages := []string{pageHome, pageRecordings, pagePeople, pageCalendar, pageSettings, pageSession + a.sessions[0].Meta.ID, pageDebug}
+	fb, err := ui.NewFrameBench(1440, 990, 1.5)
+	if err != nil {
+		b.Skip(err)
+	}
+	defer fb.Free()
+	if err := fb.UseWindow(); err != nil {
+		b.Skip(err)
+	}
+	// Work posted back from other goroutines runs between frames, as the
+	// window's message loop runs it.
+	posted := make(chan func(), 64)
+	a.poster = func(fn func()) { posted <- fn }
+	var frames []time.Duration
+	var nav time.Duration
+	frame := func(i int) {
+		for more := true; more; {
+			select {
+			case fn := <-posted:
+				fn()
+			default:
+				more = false
+			}
+		}
+		t0 := time.Now()
+		a.go_(pages[i%len(pages)]) // the click, on the UI thread before the frame
+		t1 := time.Now()
+		f := frameOf(a)
+		_, _, err := fb.Frame(f, time.Now())
+		if err != nil {
+			b.Fatal(err)
+		}
+		nav += t1.Sub(t0)
+		frames = append(frames, time.Since(t0))
+	}
+	for i := range pages {
+		frame(i)
+	}
+	frames, nav = nil, 0
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		frame(i)
+	}
+	sort.Slice(frames, func(i, j int) bool { return frames[i] < frames[j] })
+	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+	b.ReportMetric(ms(nav)/float64(b.N), "click-ms")
+	b.ReportMetric(ms(frames[len(frames)/2]), "p50-ms")
+	b.ReportMetric(ms(frames[len(frames)*99/100]), "p99-ms")
+	b.ReportMetric(ms(frames[len(frames)-1]), "max-ms")
+}
+
 // TestFramesReadNothingFromDisk: once a page has been shown, its frames
 // (each wheel step, hover change and animation frame rebuilds it) read no
 // files. A read costs about 80 µs with decryption; a 120 Hz frame has 8.3 ms.

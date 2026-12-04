@@ -114,6 +114,17 @@ type App struct {
 	storage    int64  // bytes in the sessions folder
 	confirm    string // a destructive button waiting for its second click
 	usage      usage  // what Settings' cleanup would free
+	// Counting storage and usage off the UI thread: known once counted,
+	// busy while a count runs, again when another was asked for meanwhile.
+	storageKnown, storageBusy, storageAgain bool
+	// Reloading the session list off the UI thread (reloadSessionsSoon):
+	// sessionsGen counts reloads so an older result never replaces a newer.
+	sessionsGen                       uint64
+	reloadBusy, reloadAgain           bool
+	usageKnown, usageBusy, usageAgain bool
+	// poster runs a function on the UI thread later (benchmarks stand in
+	// for the tray's message loop with it); nil: the tray's Post.
+	poster func(func())
 	// The uninstall popover: open, what to delete, and how much the data and
 	// model/runtime folders hold (counted when it opens).
 	uninstallAsk  bool
@@ -555,7 +566,7 @@ func (a *App) shutdown() {
 		a.vault.Close()
 		a.vault = nil
 	}
-	session.ForgetNames() // no decrypted names outlive the vault
+	session.Forget() // nothing decrypted outlives the vault
 }
 
 func openFolder(dir string) {
