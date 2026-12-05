@@ -284,7 +284,9 @@ func (a *App) showReady(s *session.Session, words int) {
 
 func (a *App) showMessage(title, detail string, warning bool) {
 	if a.notch == nil {
-		a.tray.Notify(title, detail)
+		if a.tray != nil { // none in tests
+			a.tray.Notify(title, detail)
+		}
 		return
 	}
 	a.notch.Show(ui.NotchView{Mode: ui.NotchMessage, Title: title, Detail: shorten(detail, 48), Warning: warning, AutoHide: 8 * time.Second})

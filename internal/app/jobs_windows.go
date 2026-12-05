@@ -99,6 +99,9 @@ func (j *jobs) addMatchVoices(s *session.Session) { j.enqueue(job{s: s, matchVoi
 func (j *jobs) addMatchAllVoices() { j.enqueue(job{matchAll: true}) }
 
 func (j *jobs) enqueue(jb job) {
+	if j == nil {
+		return // no worker (tests)
+	}
 	select {
 	case j.queue <- jb:
 	default:

@@ -108,6 +108,9 @@ func (a *App) onVaultReady() {
 	}
 	if !a.vaultReadyDone {
 		a.vaultReadyDone = true
+		if n := session.PurgeDiscarded(a.dataDir); n > 0 { // discarded, but held open until flit quit
+			logx.Printf("removed %d discarded recording(s)", n)
+		}
 		for _, s := range session.Recover(a.dataDir) {
 			logx.Printf("session %s: picked up again (%s)", s.Meta.ID, s.Meta.State)
 			if a.jobs != nil {

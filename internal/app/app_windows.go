@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/motivated2die/flit/internal/calendar"
-	"github.com/motivated2die/flit/internal/capture"
 	"github.com/motivated2die/flit/internal/config"
 	"github.com/motivated2die/flit/internal/detect"
 	"github.com/motivated2die/flit/internal/engine"
@@ -71,8 +70,14 @@ type App struct {
 
 	// The Audio page's devices and level meters.
 	devs        devices
-	audioMeters map[string]*capture.Meter
-	audioLevels map[string]float32
+	audioMeters map[string]audioMeter
+	audioPeaks  map[string]*ui.PeakMeter // the meters' levels, falling gently
+	// Off the UI thread (audio_windows.go): meters being opened, the
+	// generation they were asked in (a newer one closes them on arrival),
+	// and listing the devices.
+	meterOpening        map[string]bool
+	meterGen            int
+	devsBusy, devsAgain bool
 
 	// The main window's state.
 	page        string
@@ -91,6 +96,9 @@ type App struct {
 	detected  *detect.Candidate // a meeting going on that isn't recorded
 	dismissed map[string]bool   // providers the user said "not now" to, until their meeting ends
 	rec       *recording
+	starting  *pendingStart   // a recording being started (beginRecording)
+	stops     sync.WaitGroup  // recordings closing their files (endRecording)
+	gone      map[string]bool // folders deleted or being deleted: never listed again (forgetGone)
 
 	jobs    *jobs
 	working *session.Session // being transcribed
@@ -546,7 +554,19 @@ func (a *App) shutdown() {
 		delete(a.audioMeters, k)
 	}
 	if a.rec != nil {
-		a.finishRecording(false)
+		a.endRecording(endKeep, true) // its files closed before quitting
+	}
+	if !waitTimeout(&a.stops, 10*time.Second) { // recordings still closing their files
+		logx.Printf("quitting while a recording's files still close")
+	}
+	if p := a.starting; p != nil { // quitting while a recording starts: none is left behind
+		a.starting = nil
+		select {
+		case <-p.done:
+			a.discardStart(p)
+		case <-time.After(5 * time.Second):
+			logx.Printf("quitting while a recording still starts")
+		}
 	}
 	a.stopLiveNow()
 	a.jobs.close()
@@ -727,4 +747,16 @@ func removableDataDir(dir string) bool {
 		}
 	}
 	return false
+}
+
+// waitTimeout waits for wg, at most d; false if it timed out.
+func waitTimeout(wg *sync.WaitGroup, d time.Duration) bool {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }

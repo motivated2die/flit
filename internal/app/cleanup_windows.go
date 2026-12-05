@@ -320,10 +320,24 @@ func (a *App) removeSession(s *session.Session) bool {
 	}
 	a.stopPlayer(s)
 	a.dropNotes(s.Meta.ID)
-	if err := os.RemoveAll(s.Dir); err != nil {
-		logx.Printf("deleting %s: %v", s.Meta.ID, err)
-		return false
+	// Marked first: nothing lists it again even if a file in it is still
+	// held open (a background listing, the search indexer, a virus
+	// scanner), when Windows refuses to delete it; then it is removed in
+	// the background, and what is left at quitting at the next start.
+	if err := session.DeleteDir(s.Dir); err != nil {
+		if !session.IsDiscarded(s.Dir) {
+			logx.Printf("deleting %s: %v", s.Meta.ID, err)
+			return false
+		}
+		logx.Printf("deleting %s: %v; hidden, removed once let go of", s.Meta.ID, err)
+		id, dir := s.Meta.ID, s.Dir
+		go func() {
+			if err := session.RemoveDir(dir); err != nil {
+				logx.Printf("deleting %s: %v; removed at the next start", id, err)
+			}
+		}()
 	}
+	a.markGone(s.Dir)
 	if a.peopleLib().UnlinkSession(s.Meta.ID) > 0 {
 		a.savePeople()
 	}

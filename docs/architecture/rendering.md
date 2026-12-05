@@ -31,7 +31,7 @@ Every frame is immediate-mode: the page is rebuilt from the app's state, laid ou
 | Short motion (`Ctx.AnimatingFast`): button width morphs, dock slide, modal fade, the live dot's ripple, gallery glide, lightbox | `vsyncAnimate` | display refresh | yes |
 | Window show/hide fade (`transition_windows.go`) | `vsyncTransition`, layered-window alpha | display refresh | no |
 | Theme ripple | `vsyncRipple`: two bitmap brushes, no layout | display refresh | no |
-| Live regions (`Ctx.DrawLive`: the voice meter) | `vsyncLive` → `paintLive`: the layer, then only the live regions, clipped | display refresh | no |
+| Live regions (`Ctx.DrawLive`: the voice meter, the Audio page's level bars) | `vsyncLive` → `paintLive`: the layer, then only the live regions, clipped | display refresh | no |
 | Slow animation (`Ctx.Animating`): recording clock and dot (any page while recording), playback, spinners, level meters, a field's blinking caret | `timerAnimate` (`SetTimer` 50 ms) | 20 fps | yes |
 | Delayed hover popovers (`Ctx.RepaintAfter`) | `timerHover` (one shot) | once | yes |
 

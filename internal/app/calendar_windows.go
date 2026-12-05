@@ -179,10 +179,20 @@ func infoOf(m calendar.Meeting) session.MeetingInfo {
 // matchMeeting names a recording after its calendar meeting, or offers the
 // candidates; end is zero at the start. A choice the user made stays.
 func (a *App) matchMeeting(s *session.Session, end time.Time, windowTitle string) {
-	if s.Meta.MeetingChosen || a.cal == nil {
+	if a.cal == nil {
 		return
 	}
-	m := calendar.MatchRecording(a.meetings(), s.Meta.Started, end, s.Meta.Provider, windowTitle)
+	matchMeetingIn(s, a.meetings(), end, windowTitle)
+}
+
+// matchMeetingIn is matchMeeting against meetings, a copy of the
+// calendar's: it touches only s, so a recording being started can be
+// matched off the UI thread.
+func matchMeetingIn(s *session.Session, meetings []calendar.Meeting, end time.Time, windowTitle string) {
+	if s.Meta.MeetingChosen {
+		return
+	}
+	m := calendar.MatchRecording(meetings, s.Meta.Started, end, s.Meta.Provider, windowTitle)
 	switch {
 	case m.Best != nil:
 		info := infoOf(*m.Best)
@@ -239,7 +249,7 @@ func (a *App) meetingRow(m calendar.Meeting, id string, now time.Time) ui.Node {
 		link := m.Link
 		row.Actions = []ui.Node{ui.Button{ID: id + ":join", Label: "Join", Glyph: ui.GlyphOpenLink, OnClick: func() { openURL(link) }}}
 	}
-	if !m.AllDay && a.rec == nil && (!row.Past || m.Start.After(now.Add(-12*time.Hour))) {
+	if !m.AllDay && a.rec == nil && a.starting == nil && (!row.Past || m.Start.After(now.Add(-12*time.Hour))) {
 		mm := m
 		row.HoverActions = []ui.Node{ui.Button{ID: id + ":record", Label: "Record", Glyph: ui.GlyphRecord, OnClick: func() { a.recordMeeting(mm) }}}
 	}
@@ -251,7 +261,7 @@ func (a *App) meetingRow(m calendar.Meeting, id string, now time.Time) ui.Node {
 // audio is recorded when it is the one detected; else everything the PC
 // plays.
 func (a *App) recordMeeting(m calendar.Meeting) {
-	if a.rec != nil {
+	if a.rec != nil || a.starting != nil {
 		return
 	}
 	var c *detect.Candidate
@@ -259,17 +269,16 @@ func (a *App) recordMeeting(m calendar.Meeting) {
 		cc := *d
 		c = &cc
 	}
-	a.startRecording(c)
-	if a.rec == nil {
-		return // failed; startRecording said why
-	}
 	info := infoOf(m)
-	if err := a.rec.sess.SetMeeting(&info, nil, true); err != nil {
-		logx.Printf("recording a calendar meeting: %v", err)
-	}
-	logx.Printf("recording started from the calendar")
-	a.reloadSessions()
-	a.go_(pageHome)
+	a.beginRecording(c, func() { // once it runs (if it fails, beginRecording says why)
+		if err := a.rec.sess.SetMeeting(&info, nil, true); err != nil {
+			logx.Printf("recording a calendar meeting: %v", err)
+		}
+		logx.Printf("recording started from the calendar")
+		a.reloadSessions()
+		a.invalidate()
+	})
+	a.go_(pageHome) // where its controls show at once
 }
 
 // placeText is a meeting's place in words, or its app when only a link.
