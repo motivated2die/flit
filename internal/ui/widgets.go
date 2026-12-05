@@ -1181,7 +1181,11 @@ type ChoiceRow struct {
 	Detail   string
 	Selected bool
 	Level    float32 // 0..1 on the meter scale; negative: no meter
-	OnClick  func()
+	// Meter, when set, is the meter's live level (0..1) instead of Level:
+	// the bar repaints on its own at the display's rate (Ctx.DrawLive),
+	// without the page being rebuilt. Called on the UI thread.
+	Meter   func(now time.Time) float32
+	OnClick func()
 }
 
 func (r ChoiceRow) Layout(c *Ctx, x, y, w float32) float32 {
@@ -1200,7 +1204,10 @@ func (r ChoiceRow) Layout(c *Ctx, x, y, w float32) float32 {
 	right := x + w - c.Px(rowPadX)
 	cx := left + rad
 	meterW := float32(0)
-	if r.Level >= 0 {
+	switch {
+	case r.Meter != nil:
+		meterW = c.Px(110) // live: no repaints of the page for it
+	case r.Level >= 0:
 		meterW = c.Px(110)
 		c.Animating = true
 	}
@@ -1226,17 +1233,61 @@ func (r ChoiceRow) Layout(c *Ctx, x, y, w float32) float32 {
 			cv.Text(r.Title, RectF{tx, mid - c.Px(19), tr, mid + c.Px(1)}, c.F(fontBody), col(ColText))
 			cv.Text(r.Detail, RectF{tx, mid + c.Px(1), tr, mid + c.Px(19)}, c.F(fontSmall), col(ColMuted))
 		}
-		if meterW > 0 {
-			cv.RoundRect(bar, bh/2, col(ColControl))
-			if lv > 0 {
-				cv.RoundRect(RectF{bar.L, bar.T, bar.L + max(bh, bar.W()*lv), bar.B}, bh/2, col(ColText))
-			}
+		if meterW > 0 && r.Meter == nil {
+			drawLevelBar(cv, bar, bh, lv)
 		}
 	})
+	if r.Meter != nil {
+		// Only shapes: over the last frame, the row's own background, then
+		// the bar (the software target redraws it from Go).
+		bg := col(ColCard)
+		if hover {
+			bg = col(ColCardHover)
+		}
+		pad := c.Px(2)
+		area := RectF{bar.L - pad, bar.T - pad, bar.R + pad, bar.B + pad}
+		meter := r.Meter
+		c.DrawLive(area, func(cv Canvas, now time.Time) {
+			cv.RoundRect(RectF{area.L - 1, area.T - 1, area.R + 1, area.B + 1}, 0, bg)
+			drawLevelBar(cv, bar, bh, max(0, min(1, meter(now))))
+		})
+	}
 	if r.OnClick != nil {
 		c.Click(r.ID, row, r.OnClick)
 	}
 	return h
+}
+
+// drawLevelBar draws a level meter's track and its fill to level lv (0..1).
+func drawLevelBar(cv Canvas, bar RectF, bh, lv float32) {
+	cv.RoundRect(bar, bh/2, col(ColControl))
+	if lv > 0 {
+		cv.RoundRect(RectF{bar.L, bar.T, bar.L + max(bh, bar.W()*lv), bar.B}, bh/2, col(ColText))
+	}
+}
+
+// PeakMeter turns a device's peaks into a meter level that rises at once
+// and falls gently, by the time passed (not by how often it is asked:
+// live meters are drawn at the display's refresh rate). UI thread only.
+type PeakMeter struct {
+	v  float32
+	at time.Time
+}
+
+// peakFall is how fast a PeakMeter falls: to 85% in 50 ms, as the meters
+// fell when they were stepped at 20 fps.
+var peakFall = -math.Log(0.85) / 0.05
+
+// Step shows peak (0..1 amplitude, LevelMeter's scale after) at now.
+func (m *PeakMeter) Step(peak float32, now time.Time) float32 {
+	fallen := m.v
+	if !m.at.IsZero() {
+		if dt := now.Sub(m.at).Seconds(); dt > 0 {
+			fallen *= float32(math.Exp(-peakFall * dt))
+		}
+	}
+	m.v, m.at = max(LevelMeter(peak), fallen), now
+	return m.v
 }
 
 // PersonHeader is the compact single-line header row of a collapsible person

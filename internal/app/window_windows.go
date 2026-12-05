@@ -101,9 +101,7 @@ func (a *App) openWindow() {
 	if a.vaultReady() {
 		a.reloadSessions()
 	}
-	if a.page == pageAudio {
-		a.loadDevices()
-	}
+	a.refreshDevices() // off the UI thread: the Audio page has them at once
 	a.win.Show()
 	a.syncMeters()
 	logx.Printf("main window opened (%s)", a.page)
@@ -143,7 +141,7 @@ func (a *App) go_(page string) {
 		}
 	}
 	if page == pageAudio {
-		a.loadDevices()
+		a.refreshDevices() // the page shows the last list meanwhile
 	}
 	if page == pageSettings {
 		a.countUsageSoon()

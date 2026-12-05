@@ -61,50 +61,190 @@ func listDevices() devices {
 	return d
 }
 
+// audioMeter is a device's level meter on the Audio page (capture.Meter).
+type audioMeter interface {
+	TakePeak() float32
+	Close()
+}
+
+// meterSlots is how many meters open at once. All at once, 14 devices
+// each starting a thread and activating a device stalled the page's first
+// frame now and then (11-15 ms, measured); three at a time never did, and
+// all are running as soon (about 170-210 ms on the author's PC): the
+// audio service activates devices one after the other anyway.
+var meterSlots = make(chan struct{}, 3)
+
+// openMeter starts measuring a device (tests replace it).
+var openMeter = func(src capture.Source) (audioMeter, error) {
+	m, err := capture.OpenMeter(src)
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 // syncMeters runs the level meters while the Audio page is on screen and
 // stops them otherwise (a microphone meter records, and Windows shows its
-// microphone-in-use icon meanwhile).
+// microphone-in-use icon meanwhile). Opening and closing a meter waits for
+// its device: 5-95 ms each, about 260 ms for 15 devices one after the
+// other, and as long again to close them, which froze the window on
+// entering and leaving the page. So they are opened and closed off the UI
+// thread (a few at a time, meterSlots); each row's meter starts when its
+// device has opened, the page meanwhile showing its bar at rest.
 func (a *App) syncMeters() {
 	want := a.win != nil && a.win.Shown() && a.page == pageAudio
 	if !want {
-		for k, m := range a.audioMeters {
-			m.Close()
-			delete(a.audioMeters, k)
-		}
+		a.closeMeters()
 		return
 	}
-	if a.audioMeters == nil {
-		a.audioMeters = map[string]*capture.Meter{}
-		a.audioLevels = map[string]float32{}
-	}
-	open := func(key string, src capture.Source) {
-		if _, ok := a.audioMeters[key]; ok {
-			return
-		}
-		m, err := capture.OpenMeter(src)
-		if err != nil {
-			logx.Printf("meter %s: %v", key, err)
-			return
-		}
-		a.audioMeters[key] = m
-	}
+	a.openMeters()
+}
+
+// meterSources are the devices of the current list with a meter each, by
+// meter key.
+func (a *App) meterSources() map[string]capture.Source {
+	out := map[string]capture.Source{}
 	for _, e := range a.devs.mics {
-		open("in:"+e.ID, capture.Source{Kind: capture.Mic, DeviceID: e.ID})
+		out["in:"+e.ID] = capture.Source{Kind: capture.Mic, DeviceID: e.ID}
 	}
 	for _, e := range a.devs.outputs {
-		open("out:"+e.ID, capture.Source{Kind: capture.Loopback, DeviceID: e.ID})
+		out["out:"+e.ID] = capture.Source{Kind: capture.Loopback, DeviceID: e.ID}
+	}
+	return out
+}
+
+// openMeters opens a meter for every listed device without one, and
+// closes those of devices no longer listed.
+func (a *App) openMeters() {
+	if a.audioMeters == nil {
+		a.audioMeters = map[string]audioMeter{}
+	}
+	if a.meterOpening == nil {
+		a.meterOpening = map[string]bool{}
+	}
+	srcs := a.meterSources()
+	var gone []audioMeter
+	for k, m := range a.audioMeters {
+		if _, ok := srcs[k]; !ok {
+			gone = append(gone, m)
+			delete(a.audioMeters, k)
+		}
+	}
+	a.closeMetersSoon(gone)
+	post := a.postLater()
+	gen := a.meterGen
+	for key, src := range srcs {
+		if a.audioMeters[key] != nil || a.meterOpening[key] {
+			continue
+		}
+		if post == nil { // no message loop (tests): at once
+			m, err := openMeter(src)
+			a.meterOpened(gen, key, m, err)
+			continue
+		}
+		a.meterOpening[key] = true
+		go func() {
+			meterSlots <- struct{}{}
+			m, err := openMeter(src)
+			<-meterSlots
+			post(func() { a.meterOpened(gen, key, m, err) })
+		}()
 	}
 }
 
-// level is a device's meter level, smoothed so it falls gently.
-func (a *App) level(key string) float32 {
-	m := a.audioMeters[key]
-	if m == nil {
-		return 0
+// meterOpened puts a meter opened off the UI thread in place, unless the
+// page was left (or the devices listed again) since it was asked for:
+// then it is closed.
+func (a *App) meterOpened(gen int, key string, m audioMeter, err error) {
+	if gen != a.meterGen {
+		if m != nil {
+			a.closeMetersSoon([]audioMeter{m})
+		}
+		return
 	}
-	v := max(ui.LevelMeter(m.TakePeak()), a.audioLevels[key]*0.85)
-	a.audioLevels[key] = v
-	return v
+	delete(a.meterOpening, key)
+	if err != nil {
+		logx.Printf("meter %s: %v", key, err)
+		return
+	}
+	a.audioMeters[key] = m
+}
+
+// closeMeters stops every meter, and those still opening once they have.
+func (a *App) closeMeters() {
+	a.meterGen++
+	clear(a.meterOpening)
+	var ms []audioMeter
+	for k, m := range a.audioMeters {
+		ms = append(ms, m)
+		delete(a.audioMeters, k)
+	}
+	a.closeMetersSoon(ms)
+}
+
+// closeMetersSoon closes meters off the UI thread, all at once (at once
+// without a message loop: tests, quitting).
+func (a *App) closeMetersSoon(ms []audioMeter) {
+	if a.postLater() == nil {
+		for _, m := range ms {
+			m.Close()
+		}
+		return
+	}
+	for _, m := range ms {
+		go m.Close()
+	}
+}
+
+// meterLevel is device key's live meter level (Ctx.DrawLive calls it on
+// every frame of its bar): its peaks rising at once and falling gently,
+// at rest while its meter opens or if its device can't be measured.
+func (a *App) meterLevel(key string) func(now time.Time) float32 {
+	return func(now time.Time) float32 {
+		if a.audioPeaks == nil {
+			a.audioPeaks = map[string]*ui.PeakMeter{}
+		}
+		pm := a.audioPeaks[key]
+		if pm == nil {
+			pm = &ui.PeakMeter{}
+			a.audioPeaks[key] = pm
+		}
+		var peak float32
+		if m := a.audioMeters[key]; m != nil {
+			peak = m.TakePeak()
+		}
+		return pm.Step(peak, now)
+	}
+}
+
+// refreshDevices lists the audio devices off the UI thread (about 15 ms)
+// and shows them, with their meters, once listed: the page shows the last
+// list meanwhile.
+func (a *App) refreshDevices() {
+	post := a.postLater()
+	if post == nil {
+		a.loadDevices()
+		a.syncMeters()
+		return
+	}
+	if a.devsBusy {
+		a.devsAgain = true
+		return
+	}
+	a.devsBusy = true
+	go func() {
+		d := listDevices()
+		post(func() {
+			a.devsBusy = false
+			a.devs = d
+			a.syncMeters()
+			a.invalidate()
+			if a.devsAgain {
+				a.devsAgain = false
+				a.refreshDevices()
+			}
+		})
+	}()
 }
 
 func (a *App) audioPage() ui.Node {
@@ -127,13 +267,17 @@ func (a *App) audioPage() ui.Node {
 		return ""
 	}
 
+	looking := a.devsBusy && len(d.mics) == 0 && len(d.outputs) == 0 // the first list, still coming
 	mics := []ui.Node{ui.ChoiceRow{ID: "mic:auto", Title: "Automatic",
 		Detail:   "The meeting app's microphone, else Windows' default: " + defName(d.defMic),
 		Selected: a.cfg.MicID == "", Level: -1, OnClick: func() { a.setMic("", "") }}}
 	for _, e := range d.mics {
 		e := e
 		mics = append(mics, ui.ChoiceRow{ID: "mic:" + e.ID, Title: e.Name, Detail: a.recordingNow(tags(e, d.defMic), "me", e.ID),
-			Selected: a.cfg.MicID == e.ID, Level: a.level("in:" + e.ID), OnClick: func() { a.setMic(e.ID, e.Name) }})
+			Selected: a.cfg.MicID == e.ID, Meter: a.meterLevel("in:" + e.ID), OnClick: func() { a.setMic(e.ID, e.Name) }})
+	}
+	if looking {
+		mics = append(mics, ui.Para{Text: "Looking for devices…", Muted: true, Small: true})
 	}
 	outs := []ui.Node{ui.ChoiceRow{ID: "out:auto", Title: "Automatic",
 		Detail:   "Windows' default: " + defName(d.defOut),
@@ -141,9 +285,12 @@ func (a *App) audioPage() ui.Node {
 	for _, e := range d.outputs {
 		e := e
 		outs = append(outs, ui.ChoiceRow{ID: "out:" + e.ID, Title: e.Name, Detail: a.recordingNow(tags(e, d.defOut), "them", e.ID),
-			Selected: a.cfg.OutputID == e.ID, Level: a.level("out:" + e.ID), OnClick: func() { a.setOutput(e.ID, e.Name) }})
+			Selected: a.cfg.OutputID == e.ID, Meter: a.meterLevel("out:" + e.ID), OnClick: func() { a.setOutput(e.ID, e.Name) }})
 	}
 
+	if looking {
+		outs = append(outs, ui.Para{Text: "Looking for devices…", Muted: true, Small: true})
+	}
 	return ui.VStack{Gap: 12, Items: []ui.Node{
 		ui.Title("Audio"),
 		ui.Para{Text: "Speak, and play something: the bars show which device hears it. Choosing another device during a recording switches the recording over. While this page is open, Windows shows that flit uses the microphone.", Muted: true},
@@ -227,12 +374,8 @@ func (a *App) recordingNow(detail string, track string, id string) string {
 }
 
 func (a *App) reloadDevices() {
-	for k, m := range a.audioMeters {
-		m.Close()
-		delete(a.audioMeters, k)
-	}
-	a.loadDevices()
-	a.syncMeters()
+	a.closeMeters() // each device's meter opens again, on the new list
+	a.refreshDevices()
 	a.invalidate()
 }
 

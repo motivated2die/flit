@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/motivated2die/flit/internal/calendar"
-	"github.com/motivated2die/flit/internal/capture"
 	"github.com/motivated2die/flit/internal/config"
 	"github.com/motivated2die/flit/internal/detect"
 	"github.com/motivated2die/flit/internal/engine"
@@ -71,8 +70,14 @@ type App struct {
 
 	// The Audio page's devices and level meters.
 	devs        devices
-	audioMeters map[string]*capture.Meter
-	audioLevels map[string]float32
+	audioMeters map[string]audioMeter
+	audioPeaks  map[string]*ui.PeakMeter // the meters' levels, falling gently
+	// Off the UI thread (audio_windows.go): meters being opened, the
+	// generation they were asked in (a newer one closes them on arrival),
+	// and listing the devices.
+	meterOpening        map[string]bool
+	meterGen            int
+	devsBusy, devsAgain bool
 
 	// The main window's state.
 	page        string

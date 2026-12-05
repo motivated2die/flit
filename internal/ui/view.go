@@ -324,8 +324,10 @@ func (c *Ctx) DrawLive(r RectF, draw func(cv Canvas, now time.Time)) {
 	if len(c.clips) > 0 {
 		k := c.clips[len(c.clips)-1]
 		if r.T < k.T || r.B > k.B || r.L < k.L || r.R > k.R {
-			// Partly scrolled away: drawn with the rest, not on its own.
+			// Partly scrolled away: drawn with the rest, not on its own,
+			// and kept moving by the slower full repaints.
 			c.Draw(func(cv Canvas) { draw(cv, c.Now) })
+			c.Animating = true
 			return
 		}
 	}
