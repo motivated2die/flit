@@ -354,7 +354,7 @@ func (a *App) frame() ui.Frame {
 			a.go_(id)
 		}
 	}, Page: page, PageID: a.page,
-		Status: a.sidebarStatus(), Live: a.rec != nil, OnStatus: onStatus,
+		Status: a.sidebarStatus(), Live: a.rec != nil || a.starting != nil, OnStatus: onStatus,
 		LightTheme: a.cfg.LightTheme, OnToggleTheme: a.toggleTheme,
 		Debug: a.debugLines(), DebugCores: a.debugCores(), DebugGPU: gpu, DebugGPUShown: gpuShown, OnDebug: func() {
 			if a.vaultReady() {
@@ -394,8 +394,8 @@ func (a *App) sessionByID(id string) *session.Session {
 }
 
 func (a *App) sidebarStatus() string {
-	if a.rec != nil {
-		return "Recording " + ui.Clock(time.Since(a.rec.started))
+	if since, ok := a.recordingShown(); ok {
+		return "Recording " + ui.Clock(time.Since(since))
 	}
 	if r := a.sumRun; r != nil && a.working == nil {
 		return fmt.Sprintf("Summarising %d%%", int(r.value()*100))

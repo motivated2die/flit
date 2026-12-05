@@ -160,9 +160,10 @@ func (a *App) homeActions() []ui.Node {
 			ui.Button{ID: "home:record", MorphKey: "home:primary", Label: "Transcribe", Glyph: ui.GlyphRecord, Primary: true, Large: true, OnClick: func() { a.startRecording(&c) }},
 		}
 	}
-	// Starting shows the recording's controls at once (the devices take a
-	// second to open): the trash works already, Transcribe waits for the
-	// recording to run.
+	// A recording being started shows as recording from the click on, so
+	// the pill moves once, at once, and nothing changes when the devices
+	// have opened (beginRecording); its trash and Transcribe let go of it
+	// until then (cancelRecording, stopRecording).
 	state := ui.SplitIdle
 	if a.rec != nil || a.starting != nil {
 		state = ui.SplitLive
@@ -191,12 +192,10 @@ func (a *App) homeActions() []ui.Node {
 			a.confirm = ""
 			a.cancelRecording()
 		},
-		RightID:      "home:stop",
-		RightLabel:   "Transcribe",
-		RightGlyph:   ui.GlyphStop,
-		OnRight:      a.stopRecording,
-		RightPending: a.starting != nil,
-		PendingLabel: "Starting…",
+		RightID:    "home:stop",
+		RightLabel: "Transcribe",
+		RightGlyph: ui.GlyphStop,
+		OnRight:    a.stopRecording,
 	}}
 }
 
@@ -205,9 +204,7 @@ func (a *App) homeActions() []ui.Node {
 // so switching states never shifts the cards beneath.
 func (a *App) homeStatus() string {
 	switch {
-	case a.starting != nil:
-		return "Getting your mic and the meeting's audio ready. Use the trash to discard the recording."
-	case a.rec != nil:
+	case a.rec != nil || a.starting != nil:
 		return "Recording your mic and the meeting. Stop to transcribe, or use the trash to discard."
 	case a.detected != nil && a.counting():
 		return providerName(a.detected.Provider) + " is using your mic. Flit starts recording in a few seconds unless you cancel."
@@ -224,15 +221,31 @@ func (a *App) homeStatus() string {
 // liveCard shows a recording's levels or a transcription's progress; nil
 // when idle.
 func (a *App) liveCard() ui.Node {
+	since, recording := a.recordingShown()
 	switch {
-	case a.rec != nil:
-		title := "Recording"
-		if a.rec.sess.Meta.Title != "" {
-			title = a.rec.sess.Meta.Title
+	case recording:
+		// A recording being started shows as it will once it runs, so
+		// nothing moves when its devices have opened.
+		title, process, provider := "Recording", false, ""
+		var onClick func()
+		if r := a.rec; r != nil {
+			if r.sess.Meta.Title != "" {
+				title = r.sess.Meta.Title
+			}
+			process, provider = r.sess.Meta.ThemSource == "process", r.provider
+			rec := r.sess
+			onClick = func() { a.openNotes(rec) } // the recording, its notes ready to type in
+		} else if p := a.starting; p != nil {
+			if p.title != "" {
+				title = p.title
+			}
+			if p.c != nil {
+				process, provider = true, p.c.Provider
+			}
 		}
 		source := "Your microphone and all audio this PC plays"
-		if a.rec.sess.Meta.ThemSource == "process" {
-			source = "Your microphone and " + providerName(a.rec.provider) + "'s audio, nothing else"
+		if process {
+			source = "Your microphone and " + providerName(provider) + "'s audio, nothing else"
 		}
 		if a.live != nil {
 			source += ". Transcribing as it goes"
@@ -242,11 +255,9 @@ func (a *App) liveCard() ui.Node {
 		}
 		// The voice meter stacked on the right; in a narrow window, wide
 		// under the text.
-		// A click on the card opens the recording, its notes ready to type in.
-		rec := a.rec.sess
-		return ui.Card{ID: "home:live", OnClick: func() { a.openNotes(rec) }, Items: []ui.Node{ui.Aside{
+		return ui.Card{ID: "home:live", OnClick: onClick, Items: []ui.Node{ui.Aside{
 			Main: ui.VStack{Gap: 10, Items: []ui.Node{
-				ui.LiveTitle{Text: title, Detail: ui.Clock(time.Since(a.rec.started))},
+				ui.LiveTitle{Text: title, Detail: ui.Clock(time.Since(since))},
 				ui.Para{Text: source, Muted: true, Small: true},
 			}},
 			Side: a.voiceMeter(true), Below: a.voiceMeter(false), MinMain: 280, Gap: 16,
@@ -992,9 +1003,8 @@ func (a *App) cancelRecording() {
 		a.abandonStart("discarded") // still starting: it goes before it began
 		return
 	}
-	a.finishRecording(false)
 	logx.Printf("recording cancelled")
-	a.afterLive(func() { // its files are left alone first
+	a.endRecording(false, false, func() { // once its files are closed and live transcription let go
 		a.removeSession(rec.sess)
 		a.reloadSessions()
 		a.invalidate()

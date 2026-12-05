@@ -42,15 +42,12 @@ func newStartHarness(t *testing.T, a *App) *startHarness {
 		recordAudio = old
 		a.rec = nil // its fake recording has nothing to stop
 	})
-	h.pump = func() {
+	h.pump = func() { // until nothing more comes for a while, as background work settles
 		for {
 			select {
 			case fn := <-posted:
 				fn()
-			case <-time.After(2 * time.Second):
-				return
-			}
-			if len(posted) == 0 {
+			case <-time.After(300 * time.Millisecond):
 				return
 			}
 		}
@@ -83,9 +80,9 @@ func homeSplit(t *testing.T, a *App) ui.SplitAction {
 	return ui.SplitAction{}
 }
 
-// TestStartRecordingShowsAtOnce: the click shows the recording's controls
-// before the devices are open, Transcribe waits until they are, and then
-// the recording runs.
+// TestStartRecordingShowsAtOnce: the click shows the recording at once,
+// Transcribe and the trash included, and nothing on Home changes when the
+// devices have opened: the controls move once, from the click.
 func TestStartRecordingShowsAtOnce(t *testing.T) {
 	a := testApp(t)
 	h := newStartHarness(t, a)
@@ -95,12 +92,13 @@ func TestStartRecordingShowsAtOnce(t *testing.T) {
 	if a.starting == nil || a.rec != nil {
 		t.Fatal("the click should start, not finish, starting")
 	}
-	sp := homeSplit(t, a)
-	if sp.State != ui.SplitLive || !sp.RightPending {
-		t.Fatalf("while starting: state %v, pending %v; want the split controls, Transcribe pending", sp.State, sp.RightPending)
+	sp, status := homeSplit(t, a), a.homeStatus()
+	if sp.State != ui.SplitLive {
+		t.Fatalf("while starting: state %v, want recording", sp.State)
 	}
-	if got := a.homeStatus(); got == "" || got == "Recording your mic and the meeting. Stop to transcribe, or use the trash to discard." {
-		t.Fatalf("status while starting: %q", got)
+	f := a.frame()
+	if a.liveCard() == nil || !f.Live || f.Status == "" || f.Status[:9] != "Recording" {
+		t.Fatalf("while starting the window should show the recording: card %v, live %v, status %q", a.liveCard() != nil, f.Live, f.Status)
 	}
 	a.startRecording(nil) // a second click while it starts does nothing
 	h.open(nil)
@@ -110,11 +108,72 @@ func TestStartRecordingShowsAtOnce(t *testing.T) {
 	if len(h.opened) != 1 {
 		t.Fatalf("%d recordings opened, want 1", len(h.opened))
 	}
-	if sp := homeSplit(t, a); sp.State != ui.SplitLive || sp.RightPending {
-		t.Fatal("Transcribe should be ready once recording")
+	if after := homeSplit(t, a); after.State != sp.State || a.homeStatus() != status {
+		t.Fatalf("Home changed when the devices opened: %v %q -> %v %q", sp.State, status, after.State, a.homeStatus())
+	}
+	if f := a.frame(); a.liveCard() == nil || !f.Live || f.Status[:9] != "Recording" {
+		t.Fatal("the recording card, live dot or sidebar line changed when the devices opened")
 	}
 	if h.dirs(t) != before+1 {
 		t.Fatal("no session folder for the recording")
+	}
+	if a.rec.sess.Meta.ThemSource == "" || len(a.rec.sess.Meta.Devices) == 0 {
+		t.Fatalf("the session wasn't completed off the UI thread: %+v", a.rec.sess.Meta)
+	}
+}
+
+// TestStopBeforeStarted: Transcribe before the devices opened lets go of
+// the start (nothing was recorded), at once.
+func TestStopBeforeStarted(t *testing.T) {
+	a := testApp(t)
+	h := newStartHarness(t, a)
+	before := h.dirs(t)
+	a.startRecording(nil)
+	homeSplit(t, a).OnRight()
+	if a.starting != nil || homeSplit(t, a).State != ui.SplitIdle {
+		t.Fatal("Transcribe while starting should let go of it at once")
+	}
+	h.open(nil)
+	if a.rec != nil || h.dirs(t) != before {
+		t.Fatal("a start stopped before it began was kept")
+	}
+}
+
+// TestStopReturnsAtOnce: Transcribe takes the recording off the window at
+// once; the session is saved as recorded once its files are closed.
+func TestStopReturnsAtOnce(t *testing.T) {
+	a := testApp(t)
+	h := newStartHarness(t, a)
+	a.startRecording(nil)
+	h.open(nil)
+	s := a.rec.sess
+	a.stopRecording()
+	if a.rec != nil || homeSplit(t, a).State != ui.SplitIdle {
+		t.Fatal("stopping should show at once")
+	}
+	h.pump()
+	saved, err := session.Load(s.Dir)
+	if err != nil || saved.Meta.State != session.Recorded || saved.Meta.Ended.IsZero() {
+		t.Fatalf("not saved as recorded: %+v %v", saved, err)
+	}
+}
+
+// TestDiscardRunningRecording: discarding a recording deletes its folder
+// once its files are closed.
+func TestDiscardRunningRecording(t *testing.T) {
+	a := testApp(t)
+	h := newStartHarness(t, a)
+	before := h.dirs(t)
+	a.startRecording(nil)
+	h.open(nil)
+	homeSplit(t, a).OnLeft()
+	homeSplit(t, a).OnConfirm()
+	if a.rec != nil {
+		t.Fatal("still recording after discarding")
+	}
+	h.pump()
+	if h.dirs(t) != before {
+		t.Fatal("the discarded recording's folder is still there")
 	}
 }
 

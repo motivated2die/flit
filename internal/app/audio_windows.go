@@ -27,7 +27,10 @@ type devices struct {
 	names          map[string]string
 }
 
-func (a *App) loadDevices() {
+func (a *App) loadDevices() { a.devs = listDevices() }
+
+// listDevices enumerates the audio devices (on any goroutine).
+func listDevices() devices {
 	var d devices
 	d.names = map[string]string{}
 	err := coreaudio.Run(func() error {
@@ -55,7 +58,7 @@ func (a *App) loadDevices() {
 			d.names[e.ID] = e.Name
 		}
 	}
-	a.devs = d
+	return d
 }
 
 // syncMeters runs the level meters while the Audio page is on screen and
@@ -245,18 +248,21 @@ func (a *App) micSource(c *detect.Candidate) capture.Source {
 // silentDB is the level below which a recorded track counts as silent.
 const silentDB = -70 // a real microphone's noise floor peaks well above this
 
-// checkLevels logs a finished recording's loudest moments and warns when
-// the microphone recorded nothing: the sign of the wrong device.
-func (a *App) checkLevels(rec *recording) {
+// micSilent logs a finished recording's loudest moments and reports
+// whether the microphone recorded nothing (the sign of the wrong device,
+// worth a warning). It reads only rec's tracks: any goroutine, once they
+// are closed.
+func micSilent(rec *recording) bool {
 	db := func(p float32) float64 {
 		if p <= 0 {
 			return -120
 		}
 		return 20 * math.Log10(float64(p))
 	}
+	if rec.r == nil || rec.r.Me == nil || rec.r.Them == nil {
+		return false // nothing was opened
+	}
 	me, them := db(rec.r.Me.MaxPeak()), db(rec.r.Them.MaxPeak())
 	logx.Printf("levels of %s: mic peak %.0f dBFS, meeting peak %.0f dBFS", rec.sess.Meta.ID, me, them)
-	if me < silentDB && time.Since(rec.started) > 20*time.Second {
-		a.showMessage("Your microphone was silent", "Check the Audio page in flit", true)
-	}
+	return me < silentDB && time.Since(rec.started) > 20*time.Second
 }

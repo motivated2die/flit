@@ -91,7 +91,8 @@ type App struct {
 	detected  *detect.Candidate // a meeting going on that isn't recorded
 	dismissed map[string]bool   // providers the user said "not now" to, until their meeting ends
 	rec       *recording
-	starting  *pendingStart // a recording being started (beginRecording)
+	starting  *pendingStart  // a recording being started (beginRecording)
+	stops     sync.WaitGroup // recordings closing their files (endRecording)
 
 	jobs    *jobs
 	working *session.Session // being transcribed
@@ -547,7 +548,10 @@ func (a *App) shutdown() {
 		delete(a.audioMeters, k)
 	}
 	if a.rec != nil {
-		a.finishRecording(false)
+		a.endRecording(false, true, nil) // its files closed before quitting
+	}
+	if !waitTimeout(&a.stops, 10*time.Second) { // recordings still closing their files
+		logx.Printf("quitting while a recording's files still close")
 	}
 	if p := a.starting; p != nil { // quitting while a recording starts: none is left behind
 		a.starting = nil
@@ -737,4 +741,16 @@ func removableDataDir(dir string) bool {
 		}
 	}
 	return false
+}
+
+// waitTimeout waits for wg, at most d; false if it timed out.
+func waitTimeout(wg *sync.WaitGroup, d time.Duration) bool {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }

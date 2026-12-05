@@ -179,10 +179,20 @@ func infoOf(m calendar.Meeting) session.MeetingInfo {
 // matchMeeting names a recording after its calendar meeting, or offers the
 // candidates; end is zero at the start. A choice the user made stays.
 func (a *App) matchMeeting(s *session.Session, end time.Time, windowTitle string) {
-	if s.Meta.MeetingChosen || a.cal == nil {
+	if a.cal == nil {
 		return
 	}
-	m := calendar.MatchRecording(a.meetings(), s.Meta.Started, end, s.Meta.Provider, windowTitle)
+	matchMeetingIn(s, a.meetings(), end, windowTitle)
+}
+
+// matchMeetingIn is matchMeeting against meetings, a copy of the
+// calendar's: it touches only s, so a recording being started can be
+// matched off the UI thread.
+func matchMeetingIn(s *session.Session, meetings []calendar.Meeting, end time.Time, windowTitle string) {
+	if s.Meta.MeetingChosen {
+		return
+	}
+	m := calendar.MatchRecording(meetings, s.Meta.Started, end, s.Meta.Provider, windowTitle)
 	switch {
 	case m.Best != nil:
 		info := infoOf(*m.Best)

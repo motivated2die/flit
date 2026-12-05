@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/motivated2die/flit/internal/calendar"
 	"github.com/motivated2die/flit/internal/capture"
 	"github.com/motivated2die/flit/internal/detect"
 	"github.com/motivated2die/flit/internal/logx"
@@ -92,16 +93,20 @@ func (a *App) stopCountdown() {
 func (a *App) counting() bool { return !a.autoFrom.IsZero() && a.detected != nil && a.rec == nil }
 
 // pendingStart is a recording being started off the UI thread. Opening
-// the audio devices and the encoders takes a second or two; the window
-// shows the recording's controls at once meanwhile (homeActions), so the
-// trash can discard it before it has even started.
+// the audio devices and the encoders takes from tens of milliseconds to a
+// second or two; the window shows the recording from the click on
+// (homeActions), so its controls move once, at once, and the work done
+// when the devices have opened is kept small for the frames it lands in.
 type pendingStart struct {
 	c         *detect.Candidate // the detected meeting, nil for a recording by hand
 	onStarted func()            // after the recording started (UI thread)
+	at        time.Time         // the click: the recording's clock runs from it
+	title     string            // what the window calls it meanwhile
 	// Set by the goroutine that opens the recording, before done closes.
 	done chan struct{}
 	s    *session.Session
 	r    *capture.Recording
+	devs *devices // the device names, when they had to be listed
 	err  error
 	// discarded: what it opened was stopped and deleted (UI thread).
 	discarded bool
@@ -111,15 +116,29 @@ type pendingStart struct {
 // (tests replace it).
 var recordAudio = capture.Record
 
+// recordingShown reports whether the window shows a recording: one that
+// runs, or one being started (shown the same, from the click on), and
+// since when.
+func (a *App) recordingShown() (since time.Time, ok bool) {
+	switch {
+	case a.rec != nil:
+		return a.rec.started, true
+	case a.starting != nil:
+		return a.starting.at, true
+	}
+	return time.Time{}, false
+}
+
 // startRecording records the detected meeting c, or everything the PC
 // plays when c is nil.
 func (a *App) startRecording(c *detect.Candidate) { a.beginRecording(c, nil) }
 
-// beginRecording starts recording, calling onStarted once it runs. What
-// is quick happens here; creating the session folder and opening the
-// devices happen on a goroutine, and startedRecording finishes on the UI
-// thread. Until then a.starting holds it: the controls show at once, and
-// the recording can be discarded (abandonStart) before it started.
+// beginRecording starts recording, calling onStarted once it runs. Only
+// what is quick happens here; the session folder, the devices and
+// encoders, the calendar match, the device names and saving happen on a
+// goroutine, and startedRecording swaps the result in on the UI thread.
+// Until then a.starting holds it, shown as recording; it can be let go
+// of before it started (abandonStart).
 func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 	if a.rec != nil || a.starting != nil {
 		return
@@ -129,15 +148,20 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 	a.yieldSummary()
 	meta := session.Meta{Language: a.cfg.Language, Model: a.cfg.Model}
 	them := capture.Source{Kind: capture.Loopback, DeviceID: a.cfg.OutputID, DeviceName: a.cfg.OutputName}
+	windowTitle := ""
 	if c != nil {
 		meta.Provider = c.Provider
 		meta.Title = meetingTitle(*c)
 		them = capture.Source{Kind: capture.Process, PID: c.Target}
+		windowTitle = c.Title
 	}
 	mic := a.micSource(c)
-	meFile, themFile := session.RecordFileNames()
 	dataDir := a.dataDir
-	p := &pendingStart{c: c, onStarted: onStarted, done: make(chan struct{})}
+	// What the goroutine needs of the app's state, copied here.
+	haveCal := a.cal != nil
+	meetings := append([]calendar.Meeting(nil), a.meetings()...)
+	names := a.devs.names
+	p := &pendingStart{c: c, onStarted: onStarted, at: time.Now(), title: meta.Title, done: make(chan struct{})}
 	open := func() {
 		defer close(p.done)
 		s, err := session.Create(dataDir, meta)
@@ -146,7 +170,8 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 			return
 		}
 		p.s = s
-		p.r, p.err = recordAudio(s.Dir, meFile, themFile, mic, them,
+		meFile, themFile := session.RecordFileNames() // probes the encoder the first time
+		r, err := recordAudio(s.Dir, meFile, themFile, mic, them,
 			func(ev capture.Event) {
 				if ev.Err != nil {
 					logx.Printf("capture %s: %v", ev.Source, ev.Err)
@@ -154,9 +179,38 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 					logx.Printf("capture %s: recording from %s", ev.Source, ev.Device)
 				}
 			})
+		if err != nil {
+			p.err = err
+			return
+		}
+		p.r = r
+		if haveCal {
+			matchMeetingIn(s, meetings, time.Time{}, windowTitle)
+		}
+		s.Meta.ThemSource = "process"
+		if r.ThemSource.Kind == capture.Loopback {
+			s.Meta.ThemSource = "loopback"
+		}
+		if names == nil { // device names for the panel, the window and the session
+			d := listDevices()
+			p.devs, names = &d, d.names
+		}
+		deviceName := func(id string) string {
+			if n := names[id]; n != "" {
+				return n
+			}
+			return "Windows' default"
+		}
+		now := time.Now()
+		s.Meta.Devices = append(s.Meta.Devices, session.DeviceUse{Track: "me", Device: deviceName(mic.DeviceID), From: now})
+		if r.ThemSource.Kind == capture.Loopback {
+			s.Meta.Devices = append(s.Meta.Devices, session.DeviceUse{Track: "them", Device: deviceName(r.ThemSource.DeviceID), From: now})
+		}
+		_ = s.Save()
 	}
 	a.starting = p
-	a.failed = nil // the last attempt's error goes with a new one
+	a.failed = nil                     // the last attempt's error goes with a new one
+	a.voiceSmooth = ui.MeterSmoother{} // the meter shows from the click, at rest
 	post := a.postLater()
 	if post == nil { // no message loop (tests): at once
 		open()
@@ -171,11 +225,12 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 	}()
 }
 
-// startedRecording finishes starting p on the UI thread: the recording
-// runs from now, or it failed, or it was discarded meanwhile.
+// startedRecording swaps a started recording in on the UI thread, or
+// says why it failed, or cleans up one let go of meanwhile. It does little:
+// it usually lands while the recording's controls still move.
 func (a *App) startedRecording(p *pendingStart) {
 	<-p.done
-	if a.starting != p { // discarded while it started: cancelled, the meeting ended, quitting
+	if a.starting != p { // let go of while it started: discarded, stopped, the meeting ended, quitting
 		a.discardStart(p)
 		return
 	}
@@ -189,33 +244,18 @@ func (a *App) startedRecording(p *pendingStart) {
 		return
 	}
 	s, r, c := p.s, p.r, p.c
-	windowTitle := ""
-	if c != nil {
-		windowTitle = c.Title
+	if p.devs != nil && a.devs.names == nil {
+		a.devs = *p.devs
 	}
-	a.matchMeeting(s, time.Time{}, windowTitle)
-	s.Meta.ThemSource = "process"
-	if r.ThemSource.Kind == capture.Loopback {
-		s.Meta.ThemSource = "loopback"
-	}
-	_ = s.Save()
-	a.rec = &recording{sess: s, r: r, started: time.Now(), micID: r.MeSource.DeviceID, meeting: c}
-	a.startLive(s)
-	if a.devs.names == nil {
-		a.loadDevices() // device names for the panel and the window
-	}
+	a.rec = &recording{sess: s, r: r, started: p.at, micID: r.MeSource.DeviceID, meeting: c} // its clock goes on from the click
 	if c != nil {
 		a.rec.provider = c.Provider
 	}
+	a.startLive(s)
 	a.detected = nil
 	a.failed = nil
 	logx.Printf("recording %s (%s)", s.Meta.ID, s.Meta.ThemSource)
-	a.voiceSmooth = ui.MeterSmoother{}
-	a.reloadSessions()
-	a.noteDevice("me", r.MeSource.DeviceID)
-	if r.ThemSource.Kind == capture.Loopback {
-		a.noteDevice("them", r.ThemSource.DeviceID)
-	}
+	a.reloadSessionsSoon()
 	a.showRecording()
 	a.refresh()
 	if p.onStarted != nil {
@@ -225,7 +265,8 @@ func (a *App) startedRecording(p *pendingStart) {
 
 // abandonStart lets go of a recording still being started (why: for the
 // log): the window goes back at once, and what the start opens is stopped
-// and deleted as soon as it is open (startedRecording).
+// and deleted as soon as it is open (startedRecording). Nothing of it was
+// recorded yet, so stopping it to transcribe lets go of it too.
 func (a *App) abandonStart(why string) {
 	p := a.starting
 	if p == nil {
@@ -235,7 +276,7 @@ func (a *App) abandonStart(why string) {
 	if a.confirm == "home:cancel" {
 		a.confirm = ""
 	}
-	logx.Printf("recording discarded before it started (%s)", why)
+	logx.Printf("recording let go of before it started (%s)", why)
 	select {
 	case <-p.done:
 		a.discardStart(p) // already open; its startedRecording finds it discarded
@@ -268,43 +309,89 @@ func (a *App) discardStart(p *pendingStart) {
 }
 
 // stopRecording ends the recording and queues it for transcription.
-func (a *App) stopRecording() { a.finishRecording(true) }
+func (a *App) stopRecording() {
+	if a.rec == nil {
+		a.abandonStart("stopped before it started")
+		return
+	}
+	a.finishRecording(true)
+}
 
-func (a *App) finishRecording(transcribe bool) {
+// finishRecording ends the recording: at once in the window, while its
+// files are closed off the UI thread (closing the encoders took about
+// 100 ms, as the controls moved). transcribe queues it for transcription.
+func (a *App) finishRecording(transcribe bool) { a.endRecording(transcribe, false, nil) }
+
+// endRecording is finishRecording; wait closes the files before returning
+// (quitting), and then runs on the UI thread once they are closed and the
+// live transcription stopped (cancelRecording deletes them then).
+func (a *App) endRecording(transcribe, wait bool, then func()) {
 	rec := a.rec
 	if rec == nil {
 		return
 	}
 	a.rec = nil
 	a.saveAllNotes() // what was typed during the meeting
-	err := rec.r.Stop()
-	a.checkLevels(rec)
 	s := rec.sess
 	s.Meta.Ended = time.Now()
 	s.Meta.State = session.Recorded
-	if err != nil {
-		logx.Printf("finishing %s: %v", s.Meta.ID, err)
+	saved := *s // what is saved off the UI thread; s stays the UI's
+	closeFiles := func() bool {
+		err := rec.r.Stop()
+		if err != nil {
+			logx.Printf("finishing %s: %v", saved.Meta.ID, err)
+		}
+		_ = saved.Save()
+		logx.Printf("recorded %s: %.0f s", saved.Meta.ID, saved.Meta.Ended.Sub(saved.Meta.Started).Seconds())
+		return micSilent(rec)
 	}
-	_ = s.Save()
-	logx.Printf("recorded %s: %.0f s", s.Meta.ID, s.Meta.Ended.Sub(s.Meta.Started).Seconds())
-	windowTitle := ""
-	if rec.meeting != nil {
-		windowTitle = rec.meeting.Title
+	closed := func(silent bool) { // on the UI thread
+		if silent {
+			a.showMessage("Your microphone was silent", "Check the Audio page in flit", true)
+		}
+		windowTitle := ""
+		if rec.meeting != nil {
+			windowTitle = rec.meeting.Title
+		}
+		a.matchMeeting(s, s.Meta.Ended, windowTitle) // with the real length now
+		a.reloadSessionsSoon()
+		if transcribe {
+			// The transcription goes on from what was transcribed live, once
+			// that has stopped. A downloaded update waited for the recording:
+			// it starts now, and the new version transcribes the recording
+			// (session.Recover).
+			a.afterLive(func() {
+				a.jobs.add(s)
+				a.startUpdate()
+				if then != nil {
+					then()
+				}
+			})
+		} else {
+			a.afterLive(func() {
+				if then != nil {
+					then()
+				}
+			})
+			a.syncNotch()
+		}
+		a.refresh()
 	}
-	a.matchMeeting(s, s.Meta.Ended, windowTitle) // with the real length now
-	a.reloadSessions()
 	if transcribe {
-		a.showWorking(true)
-		// The transcription goes on from what was transcribed live, once
-		// that has stopped.
-		// A downloaded update waited for the recording: it starts now, and
-		// the new version transcribes the recording (session.Recover).
-		a.afterLive(func() { a.jobs.add(s); a.startUpdate() })
-	} else {
-		a.afterLive(func() {})
-		a.syncNotch()
+		a.showWorking(true) // the notch says it at once
+	}
+	post := a.postLater()
+	if wait || post == nil {
+		closed(closeFiles())
+		return
 	}
 	a.refresh()
+	a.stops.Add(1) // quitting waits for the files to be closed
+	go func() {
+		silent := closeFiles()
+		a.stops.Done()
+		post(func() { closed(silent) })
+	}()
 }
 
 // switchMic moves a running recording to the microphone now chosen.
