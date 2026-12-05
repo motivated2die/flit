@@ -149,7 +149,7 @@ func (a *App) homePage() ui.Node {
 // (Start recording -> [Trash | Transcribe] -> Discard recording) so the
 // header never shifts horizontally when toggling recording or discard.
 func (a *App) homeActions() []ui.Node {
-	if a.rec == nil && a.detected != nil {
+	if a.rec == nil && a.starting == nil && a.detected != nil {
 		c := *a.detected
 		cancel := "Not now"
 		if a.counting() {
@@ -160,8 +160,11 @@ func (a *App) homeActions() []ui.Node {
 			ui.Button{ID: "home:record", MorphKey: "home:primary", Label: "Transcribe", Glyph: ui.GlyphRecord, Primary: true, Large: true, OnClick: func() { a.startRecording(&c) }},
 		}
 	}
+	// Starting shows the recording's controls at once (the devices take a
+	// second to open): the trash works already, Transcribe waits for the
+	// recording to run.
 	state := ui.SplitIdle
-	if a.rec != nil {
+	if a.rec != nil || a.starting != nil {
 		state = ui.SplitLive
 		if a.confirm == "home:cancel" && time.Since(a.confirmAt) < 2*time.Second {
 			state = ui.SplitConfirm
@@ -188,10 +191,12 @@ func (a *App) homeActions() []ui.Node {
 			a.confirm = ""
 			a.cancelRecording()
 		},
-		RightID:    "home:stop",
-		RightLabel: "Transcribe",
-		RightGlyph: ui.GlyphStop,
-		OnRight:    a.stopRecording,
+		RightID:      "home:stop",
+		RightLabel:   "Transcribe",
+		RightGlyph:   ui.GlyphStop,
+		OnRight:      a.stopRecording,
+		RightPending: a.starting != nil,
+		PendingLabel: "Starting…",
 	}}
 }
 
@@ -200,6 +205,8 @@ func (a *App) homeActions() []ui.Node {
 // so switching states never shifts the cards beneath.
 func (a *App) homeStatus() string {
 	switch {
+	case a.starting != nil:
+		return "Getting your mic and the meeting's audio ready. Use the trash to discard the recording."
 	case a.rec != nil:
 		return "Recording your mic and the meeting. Stop to transcribe, or use the trash to discard."
 	case a.detected != nil && a.counting():
@@ -982,6 +989,7 @@ func (a *App) renameSession(s *session.Session, title string) {
 func (a *App) cancelRecording() {
 	rec := a.rec
 	if rec == nil {
+		a.abandonStart("discarded") // still starting: it goes before it began
 		return
 	}
 	a.finishRecording(false)

@@ -27,7 +27,7 @@ func (a *App) onMeeting(ev detect.Event) {
 	switch ev.Kind {
 	case detect.Started:
 		logx.Printf("meeting started: %s (pid %d)", ev.Provider, ev.Target)
-		if a.rec != nil || a.dismissed[ev.Provider] {
+		if a.rec != nil || a.starting != nil || a.dismissed[ev.Provider] {
 			return
 		}
 		c := ev.Candidate
@@ -49,6 +49,9 @@ func (a *App) onMeeting(ev detect.Event) {
 		}
 		if a.rec != nil && a.rec.provider == ev.Provider {
 			a.stopRecording()
+		}
+		if p := a.starting; p != nil && p.c != nil && p.c.Provider == ev.Provider {
+			a.abandonStart("the meeting ended") // nothing of it was recorded yet
 		}
 	}
 	a.refresh()
@@ -88,10 +91,37 @@ func (a *App) stopCountdown() {
 // counting reports whether a detected meeting is about to be recorded.
 func (a *App) counting() bool { return !a.autoFrom.IsZero() && a.detected != nil && a.rec == nil }
 
+// pendingStart is a recording being started off the UI thread. Opening
+// the audio devices and the encoders takes a second or two; the window
+// shows the recording's controls at once meanwhile (homeActions), so the
+// trash can discard it before it has even started.
+type pendingStart struct {
+	c         *detect.Candidate // the detected meeting, nil for a recording by hand
+	onStarted func()            // after the recording started (UI thread)
+	// Set by the goroutine that opens the recording, before done closes.
+	done chan struct{}
+	s    *session.Session
+	r    *capture.Recording
+	err  error
+	// discarded: what it opened was stopped and deleted (UI thread).
+	discarded bool
+}
+
+// recordAudio opens the recording's two tracks and starts capturing them
+// (tests replace it).
+var recordAudio = capture.Record
+
 // startRecording records the detected meeting c, or everything the PC
 // plays when c is nil.
-func (a *App) startRecording(c *detect.Candidate) {
-	if a.rec != nil {
+func (a *App) startRecording(c *detect.Candidate) { a.beginRecording(c, nil) }
+
+// beginRecording starts recording, calling onStarted once it runs. What
+// is quick happens here; creating the session folder and opening the
+// devices happen on a goroutine, and startedRecording finishes on the UI
+// thread. Until then a.starting holds it: the controls show at once, and
+// the recording can be discarded (abandonStart) before it started.
+func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
+	if a.rec != nil || a.starting != nil {
 		return
 	}
 	a.stopCountdown()
@@ -104,37 +134,72 @@ func (a *App) startRecording(c *detect.Candidate) {
 		meta.Title = meetingTitle(*c)
 		them = capture.Source{Kind: capture.Process, PID: c.Target}
 	}
-	s, err := session.Create(a.dataDir, meta)
-	if err != nil {
-		a.fail("Couldn't start recording", err)
+	mic := a.micSource(c)
+	meFile, themFile := session.RecordFileNames()
+	dataDir := a.dataDir
+	p := &pendingStart{c: c, onStarted: onStarted, done: make(chan struct{})}
+	open := func() {
+		defer close(p.done)
+		s, err := session.Create(dataDir, meta)
+		if err != nil {
+			p.err = err
+			return
+		}
+		p.s = s
+		p.r, p.err = recordAudio(s.Dir, meFile, themFile, mic, them,
+			func(ev capture.Event) {
+				if ev.Err != nil {
+					logx.Printf("capture %s: %v", ev.Source, ev.Err)
+				} else {
+					logx.Printf("capture %s: recording from %s", ev.Source, ev.Device)
+				}
+			})
+	}
+	a.starting = p
+	a.failed = nil // the last attempt's error goes with a new one
+	post := a.postLater()
+	if post == nil { // no message loop (tests): at once
+		open()
+		a.startedRecording(p)
 		return
 	}
+	logx.Printf("starting a recording")
+	a.invalidate()
+	go func() {
+		open()
+		post(func() { a.startedRecording(p) })
+	}()
+}
+
+// startedRecording finishes starting p on the UI thread: the recording
+// runs from now, or it failed, or it was discarded meanwhile.
+func (a *App) startedRecording(p *pendingStart) {
+	<-p.done
+	if a.starting != p { // discarded while it started: cancelled, the meeting ended, quitting
+		a.discardStart(p)
+		return
+	}
+	a.starting = nil
+	if p.err != nil {
+		a.discardStart(p)
+		if a.confirm == "home:cancel" {
+			a.confirm = ""
+		}
+		a.fail("Couldn't start recording", p.err)
+		return
+	}
+	s, r, c := p.s, p.r, p.c
 	windowTitle := ""
 	if c != nil {
 		windowTitle = c.Title
 	}
 	a.matchMeeting(s, time.Time{}, windowTitle)
-	mic := a.micSource(c)
-	meFile, themFile := session.RecordFileNames()
-	r, err := capture.Record(s.Dir, meFile, themFile, mic, them,
-		func(ev capture.Event) {
-			if ev.Err != nil {
-				logx.Printf("capture %s: %v", ev.Source, ev.Err)
-			} else {
-				logx.Printf("capture %s: recording from %s", ev.Source, ev.Device)
-			}
-		})
-	if err != nil {
-		_ = os.RemoveAll(s.Dir)
-		a.fail("Couldn't start recording", err)
-		return
-	}
 	s.Meta.ThemSource = "process"
 	if r.ThemSource.Kind == capture.Loopback {
 		s.Meta.ThemSource = "loopback"
 	}
 	_ = s.Save()
-	a.rec = &recording{sess: s, r: r, started: time.Now(), micID: mic.DeviceID, meeting: c}
+	a.rec = &recording{sess: s, r: r, started: time.Now(), micID: r.MeSource.DeviceID, meeting: c}
 	a.startLive(s)
 	if a.devs.names == nil {
 		a.loadDevices() // device names for the panel and the window
@@ -147,12 +212,59 @@ func (a *App) startRecording(c *detect.Candidate) {
 	logx.Printf("recording %s (%s)", s.Meta.ID, s.Meta.ThemSource)
 	a.voiceSmooth = ui.MeterSmoother{}
 	a.reloadSessions()
-	a.noteDevice("me", mic.DeviceID)
+	a.noteDevice("me", r.MeSource.DeviceID)
 	if r.ThemSource.Kind == capture.Loopback {
 		a.noteDevice("them", r.ThemSource.DeviceID)
 	}
 	a.showRecording()
 	a.refresh()
+	if p.onStarted != nil {
+		p.onStarted()
+	}
+}
+
+// abandonStart lets go of a recording still being started (why: for the
+// log): the window goes back at once, and what the start opens is stopped
+// and deleted as soon as it is open (startedRecording).
+func (a *App) abandonStart(why string) {
+	p := a.starting
+	if p == nil {
+		return
+	}
+	a.starting = nil
+	if a.confirm == "home:cancel" {
+		a.confirm = ""
+	}
+	logx.Printf("recording discarded before it started (%s)", why)
+	select {
+	case <-p.done:
+		a.discardStart(p) // already open; its startedRecording finds it discarded
+	default:
+	}
+	a.refresh()
+}
+
+// discardStart stops what starting p opened and deletes its folder, once.
+func (a *App) discardStart(p *pendingStart) {
+	if p.discarded {
+		return
+	}
+	p.discarded = true
+	if p.r != nil {
+		if err := p.r.Stop(); err != nil {
+			logx.Printf("stopping a discarded recording: %v", err)
+		}
+	}
+	if p.s == nil {
+		return
+	}
+	listed := a.sessionByID(p.s.Meta.ID) != nil // a reload may have listed it meanwhile
+	if err := os.RemoveAll(p.s.Dir); err != nil {
+		logx.Printf("deleting a discarded recording: %v", err)
+	}
+	if listed {
+		a.reloadSessions()
+	}
 }
 
 // stopRecording ends the recording and queues it for transcription.

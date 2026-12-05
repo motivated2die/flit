@@ -129,11 +129,20 @@ func (r *Recording) Stop() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	end := QPC()
-	r.me.StopAt(end)
-	r.them.StopAt(end)
-	err := r.Me.Close()
-	if err2 := r.Them.Close(); err == nil {
-		err = err2
+	if r.me != nil {
+		r.me.StopAt(end)
+	}
+	if r.them != nil {
+		r.them.StopAt(end)
+	}
+	var err error
+	if r.Me != nil {
+		err = r.Me.Close()
+	}
+	if r.Them != nil {
+		if err2 := r.Them.Close(); err == nil {
+			err = err2
+		}
 	}
 	return err
 }

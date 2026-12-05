@@ -91,6 +91,7 @@ type App struct {
 	detected  *detect.Candidate // a meeting going on that isn't recorded
 	dismissed map[string]bool   // providers the user said "not now" to, until their meeting ends
 	rec       *recording
+	starting  *pendingStart // a recording being started (beginRecording)
 
 	jobs    *jobs
 	working *session.Session // being transcribed
@@ -547,6 +548,15 @@ func (a *App) shutdown() {
 	}
 	if a.rec != nil {
 		a.finishRecording(false)
+	}
+	if p := a.starting; p != nil { // quitting while a recording starts: none is left behind
+		a.starting = nil
+		select {
+		case <-p.done:
+			a.discardStart(p)
+		case <-time.After(5 * time.Second):
+			logx.Printf("quitting while a recording still starts")
+		}
 	}
 	a.stopLiveNow()
 	a.jobs.close()

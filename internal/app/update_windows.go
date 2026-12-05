@@ -190,7 +190,7 @@ func (a *App) installUpdate() {
 // waits on the Update page for the recording to end.
 func (a *App) startUpdate() {
 	u := &a.update
-	if u.state != updateReady || a.rec != nil {
+	if u.state != updateReady || a.rec != nil || a.starting != nil {
 		return
 	}
 	logx.Printf("update: starting %s", u.exe)
