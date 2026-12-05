@@ -91,8 +91,9 @@ type App struct {
 	detected  *detect.Candidate // a meeting going on that isn't recorded
 	dismissed map[string]bool   // providers the user said "not now" to, until their meeting ends
 	rec       *recording
-	starting  *pendingStart  // a recording being started (beginRecording)
-	stops     sync.WaitGroup // recordings closing their files (endRecording)
+	starting  *pendingStart   // a recording being started (beginRecording)
+	stops     sync.WaitGroup  // recordings closing their files (endRecording)
+	gone      map[string]bool // folders deleted or being deleted: never listed again (forgetGone)
 
 	jobs    *jobs
 	working *session.Session // being transcribed
@@ -548,7 +549,7 @@ func (a *App) shutdown() {
 		delete(a.audioMeters, k)
 	}
 	if a.rec != nil {
-		a.endRecording(false, true, nil) // its files closed before quitting
+		a.endRecording(endKeep, true) // its files closed before quitting
 	}
 	if !waitTimeout(&a.stops, 10*time.Second) { // recordings still closing their files
 		logx.Printf("quitting while a recording's files still close")

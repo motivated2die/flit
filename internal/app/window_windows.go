@@ -186,9 +186,35 @@ func (a *App) navigateBack() {
 func (a *App) reloadSessions() {
 	a.sessionsGen++           // a reload still running off the UI thread is now out of date
 	session.RevalidateNames() // the folders may have changed outside saveNames (an import)
-	a.sessions = session.List(a.dataDir)
+	a.sessions = a.withoutGone(session.List(a.dataDir))
 	a.measureStorage()
 	clear(a.hasAudioMap)
+}
+
+// markGone takes a session folder out of the app's lists for good: it is
+// deleted or being deleted, and a listing made before (a reload under way)
+// must not bring it back.
+func (a *App) markGone(dir string) {
+	if a.gone == nil {
+		a.gone = map[string]bool{}
+	}
+	a.gone[dir] = true
+	a.sessions = a.withoutGone(a.sessions)
+}
+
+// withoutGone is list without the folders markGone took out: a new slice,
+// so a loop over the old one (deleting every recording) goes on unharmed.
+func (a *App) withoutGone(list []*session.Session) []*session.Session {
+	if len(a.gone) == 0 {
+		return list
+	}
+	out := make([]*session.Session, 0, len(list))
+	for _, s := range list {
+		if !a.gone[s.Dir] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // reloadSessionsSoon is reloadSessions off the UI thread, for navigating:
@@ -224,7 +250,7 @@ func (a *App) reloadSessionsSoon() {
 		post(func() {
 			a.reloadBusy = false
 			if gen == a.sessionsGen && a.dataDir == dir && a.vaultReady() {
-				a.sessions = list
+				a.sessions = a.withoutGone(list) // a folder deleted while it listed stays out
 				a.hasAudioMap = audio
 				a.storage, a.storageKnown = size, true
 				a.invalidate()

@@ -1,8 +1,8 @@
 package app
 
 import (
-	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/motivated2die/flit/internal/calendar"
@@ -110,6 +110,22 @@ type pendingStart struct {
 	err  error
 	// discarded: what it opened was stopped and deleted (UI thread).
 	discarded bool
+	// Shared with the goroutine: its folder once made, and whether it was
+	// let go of (abandonStart): the folder is then marked at once, by
+	// whichever of the two comes second, and the goroutine stops early.
+	mu        sync.Mutex
+	dir       string
+	abandoned bool
+}
+
+// letGo reports whether p was let go of, noting dir as its folder first.
+func (p *pendingStart) letGo(dir string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if dir != "" {
+		p.dir = dir
+	}
+	return p.abandoned
 }
 
 // recordAudio opens the recording's two tracks and starts capturing them
@@ -170,6 +186,10 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 			return
 		}
 		p.s = s
+		if p.letGo(s.Dir) { // let go of already: no devices, hidden at once
+			_ = session.MarkDiscarded(s.Dir)
+			return
+		}
 		meFile, themFile := session.RecordFileNames() // probes the encoder the first time
 		r, err := recordAudio(s.Dir, meFile, themFile, mic, them,
 			func(ev capture.Event) {
@@ -184,6 +204,9 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 			return
 		}
 		p.r = r
+		if p.letGo("") { // let go of meanwhile: nothing more to do, it goes
+			return
+		}
 		if haveCal {
 			matchMeetingIn(s, meetings, time.Time{}, windowTitle)
 		}
@@ -276,6 +299,16 @@ func (a *App) abandonStart(why string) {
 	if a.confirm == "home:cancel" {
 		a.confirm = ""
 	}
+	p.mu.Lock()
+	p.abandoned = true
+	dir := p.dir
+	p.mu.Unlock()
+	if dir != "" { // its folder is made already: hidden from every list at once
+		if err := session.MarkDiscarded(dir); err != nil {
+			logx.Printf("marking a let-go recording discarded: %v", err)
+		}
+		a.markGone(dir)
+	}
 	logx.Printf("recording let go of before it started (%s)", why)
 	select {
 	case <-p.done:
@@ -296,15 +329,9 @@ func (a *App) discardStart(p *pendingStart) {
 			logx.Printf("stopping a discarded recording: %v", err)
 		}
 	}
-	if p.s == nil {
-		return
-	}
-	listed := a.sessionByID(p.s.Meta.ID) != nil // a reload may have listed it meanwhile
-	if err := os.RemoveAll(p.s.Dir); err != nil {
-		logx.Printf("deleting a discarded recording: %v", err)
-	}
-	if listed {
-		a.reloadSessions()
+	if p.s != nil {
+		a.removeSession(p.s) // also takes it out of the list if a reload listed it meanwhile
+		a.invalidate()
 	}
 }
 
@@ -317,15 +344,34 @@ func (a *App) stopRecording() {
 	a.finishRecording(true)
 }
 
+// How a recording ends (endRecording).
+type endMode int
+
+const (
+	endTranscribe endMode = iota // queued for transcription
+	endKeep                      // kept as recorded (quitting: transcribed at the next start)
+	endDiscard                   // thrown away
+)
+
 // finishRecording ends the recording: at once in the window, while its
 // files are closed off the UI thread (closing the encoders took about
 // 100 ms, as the controls moved). transcribe queues it for transcription.
-func (a *App) finishRecording(transcribe bool) { a.endRecording(transcribe, false, nil) }
+func (a *App) finishRecording(transcribe bool) {
+	mode := endKeep
+	if transcribe {
+		mode = endTranscribe
+	}
+	a.endRecording(mode, false)
+}
 
 // endRecording is finishRecording; wait closes the files before returning
-// (quitting), and then runs on the UI thread once they are closed and the
-// live transcription stopped (cancelRecording deletes them then).
-func (a *App) endRecording(transcribe, wait bool, then func()) {
+// (quitting). A discarded recording is marked at once, so nothing lists it
+// again, and goes from the window at once; its folder is deleted once its
+// files are closed and the live transcription let go of it, without a
+// calendar match, a save or a reload of the list meanwhile (each opens its
+// files: a deletion then failed with them open, and the recording came
+// back as a meeting).
+func (a *App) endRecording(mode endMode, wait bool) {
 	rec := a.rec
 	if rec == nil {
 		return
@@ -333,6 +379,13 @@ func (a *App) endRecording(transcribe, wait bool, then func()) {
 	a.rec = nil
 	a.saveAllNotes() // what was typed during the meeting
 	s := rec.sess
+	discard := mode == endDiscard
+	if discard {
+		if err := session.MarkDiscarded(s.Dir); err != nil {
+			logx.Printf("marking %s discarded: %v", s.Meta.ID, err)
+		}
+		a.markGone(s.Dir) // out of every list from now on, even one being made
+	}
 	s.Meta.Ended = time.Now()
 	s.Meta.State = session.Recorded
 	saved := *s // what is saved off the UI thread; s stays the UI's
@@ -341,11 +394,23 @@ func (a *App) endRecording(transcribe, wait bool, then func()) {
 		if err != nil {
 			logx.Printf("finishing %s: %v", saved.Meta.ID, err)
 		}
-		_ = saved.Save()
 		logx.Printf("recorded %s: %.0f s", saved.Meta.ID, saved.Meta.Ended.Sub(saved.Meta.Started).Seconds())
+		if discard {
+			return false
+		}
+		_ = saved.Save()
 		return micSilent(rec)
 	}
 	closed := func(silent bool) { // on the UI thread
+		if discard {
+			a.afterLive(func() { // its files are closed, live transcription let go of them
+				a.removeSession(s)
+				a.invalidate()
+			})
+			a.syncNotch()
+			a.refresh()
+			return
+		}
 		if silent {
 			a.showMessage("Your microphone was silent", "Check the Audio page in flit", true)
 		}
@@ -355,7 +420,7 @@ func (a *App) endRecording(transcribe, wait bool, then func()) {
 		}
 		a.matchMeeting(s, s.Meta.Ended, windowTitle) // with the real length now
 		a.reloadSessionsSoon()
-		if transcribe {
+		if mode == endTranscribe {
 			// The transcription goes on from what was transcribed live, once
 			// that has stopped. A downloaded update waited for the recording:
 			// it starts now, and the new version transcribes the recording
@@ -363,21 +428,14 @@ func (a *App) endRecording(transcribe, wait bool, then func()) {
 			a.afterLive(func() {
 				a.jobs.add(s)
 				a.startUpdate()
-				if then != nil {
-					then()
-				}
 			})
 		} else {
-			a.afterLive(func() {
-				if then != nil {
-					then()
-				}
-			})
+			a.afterLive(func() {})
 			a.syncNotch()
 		}
 		a.refresh()
 	}
-	if transcribe {
+	if mode == endTranscribe {
 		a.showWorking(true) // the notch says it at once
 	}
 	post := a.postLater()

@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,24 +14,27 @@ import (
 )
 
 // startHarness runs recording starts as the app does, with the devices
-// faked: each start blocks until the test lets it open (or fail), and work
-// posted back to the UI thread runs when the test pumps it.
+// faked: each start that gets as far as opening them blocks until the test
+// lets it open (or fail), and work posted back to the UI thread runs when
+// the test pumps it.
 type startHarness struct {
+	t       *testing.T
 	a       *App
-	posted  []func()
-	release chan error // what the next opening returns: nil opens it
+	waiting chan struct{} // a start asks for the devices
+	release chan error    // what that opening returns: nil opens it
 	opened  []*capture.Recording
 	pump    func() // runs what was posted to the UI thread
 }
 
 func newStartHarness(t *testing.T, a *App) *startHarness {
 	t.Helper()
-	h := &startHarness{a: a, release: make(chan error)}
+	h := &startHarness{t: t, a: a, waiting: make(chan struct{}, 4), release: make(chan error)}
 	posted := make(chan func(), 16)
 	a.poster = func(fn func()) { posted <- fn }
 	a.devs.names = map[string]string{} // no device enumeration in tests
 	old := recordAudio
 	recordAudio = func(dir, meFile, themFile string, mic, them capture.Source, _ func(capture.Event)) (*capture.Recording, error) {
+		h.waiting <- struct{}{}
 		if err := <-h.release; err != nil {
 			return nil, err
 		}
@@ -56,9 +60,19 @@ func newStartHarness(t *testing.T, a *App) *startHarness {
 }
 
 // open lets the start in progress open (err nil) or fail, and runs what it
-// posts back.
+// posts back. A start let go of before it asked for the devices never asks
+// (it stops early): then there is nothing to let open.
 func (h *startHarness) open(err error) {
-	h.release <- err
+	h.t.Helper()
+	select {
+	case <-h.waiting:
+		select {
+		case h.release <- err:
+		case <-time.After(10 * time.Second):
+			h.t.Fatal("the start asked for the devices but never took them")
+		}
+	case <-time.After(500 * time.Millisecond):
+	}
 	h.pump()
 }
 
@@ -273,4 +287,132 @@ func TestRecordCalendarMeetingAsync(t *testing.T) {
 	if a.rec == nil || a.rec.sess.Meta.Meeting == nil || a.rec.sess.Meta.Meeting.Title != m.Title {
 		t.Fatalf("not named after the meeting: %+v", a.rec)
 	}
+}
+
+// discardGone checks a discarded recording never shows again: not in the
+// app's list, Home's latest meetings, a fresh listing of the folder or
+// recovery at the next start; and that its folder goes once nothing holds
+// its files (held: a file in it kept open until then).
+func discardGone(t *testing.T, a *App, dir string, held *os.File) {
+	t.Helper()
+	for _, s := range a.sessions {
+		if s.Dir == dir {
+			t.Fatal("the discarded recording is in the app's list")
+		}
+	}
+	for _, s := range a.listed() {
+		if s.Dir == dir {
+			t.Fatal("the discarded recording is under Latest meetings")
+		}
+	}
+	a.reloadSessions()
+	for _, s := range a.sessions {
+		if s.Dir == dir {
+			t.Fatal("reloading brought the discarded recording back")
+		}
+	}
+	for _, s := range session.List(a.dataDir) {
+		if s.Dir == dir {
+			t.Fatal("listing the folder finds the discarded recording")
+		}
+	}
+	for _, s := range session.Recover(a.dataDir) {
+		if s.Dir == dir {
+			t.Fatal("the next start would pick the discarded recording up again")
+		}
+	}
+	if held != nil {
+		held.Close()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the discarded recording's folder was never deleted")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// newestDir is the session folder made last.
+func newestDir(t *testing.T, a *App) string {
+	t.Helper()
+	ents, _ := os.ReadDir(session.Root(a.dataDir))
+	var dir string
+	var at time.Time
+	for _, e := range ents {
+		if info, err := e.Info(); err == nil && info.ModTime().After(at) {
+			at, dir = info.ModTime(), filepath.Join(session.Root(a.dataDir), e.Name())
+		}
+	}
+	return dir
+}
+
+// TestDiscardWithFilesHeld is the regression: discarding a running
+// recording while something holds one of its files open (a list reload
+// reading meta.json, the search indexer, a virus scanner) left the folder,
+// and the recording came back as a meeting. It must stay gone, and its
+// folder go once let go of.
+func TestDiscardWithFilesHeld(t *testing.T) {
+	a := calendarApp(t) // with a calendar, as the recording matched a meeting
+	h := newStartHarness(t, a)
+	a.startRecording(nil)
+	h.open(nil)
+	dir := a.rec.sess.Dir
+	held, err := os.Open(filepath.Join(dir, session.MetaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeSplit(t, a).OnLeft()
+	homeSplit(t, a).OnConfirm()
+	if a.rec != nil || homeSplit(t, a).State != ui.SplitIdle {
+		t.Fatal("discarding should show at once")
+	}
+	h.pump()
+	discardGone(t, a, dir, held)
+}
+
+// TestDiscardWhileStartingWithFilesHeld: the same while the recording is
+// still starting.
+func TestDiscardWhileStartingWithFilesHeld(t *testing.T) {
+	a := testApp(t)
+	h := newStartHarness(t, a)
+	a.startRecording(nil)
+	// The start has made its folder (meta.json written) and waits for the
+	// devices.
+	select {
+	case <-h.waiting:
+		h.waiting <- struct{}{} // still for open
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start never asked for the devices")
+	}
+	dir := newestDir(t, a)
+	held, err := os.Open(filepath.Join(dir, session.MetaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeSplit(t, a).OnLeft()
+	homeSplit(t, a).OnConfirm()
+	h.open(nil)
+	if a.rec != nil {
+		t.Fatal("a discarded start became a recording")
+	}
+	discardGone(t, a, dir, held)
+}
+
+// TestDiscardNotBroughtBackByReload: a list reload under way when the
+// recording is discarded (listed before) doesn't bring it back.
+func TestDiscardNotBroughtBackByReload(t *testing.T) {
+	a := testApp(t)
+	h := newStartHarness(t, a)
+	a.startRecording(nil)
+	h.open(nil)
+	dir := a.rec.sess.Dir
+	a.reloadSessionsSoon() // lists it, posts the list later
+	time.Sleep(100 * time.Millisecond)
+	a.cancelRecording()
+	h.pump()
+	discardGone(t, a, dir, nil)
 }

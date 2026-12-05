@@ -166,3 +166,37 @@ func TestMetaKept(t *testing.T) {
 		t.Fatalf("a saved change wasn't read: %q", got)
 	}
 }
+
+// TestRemoveDirHeldOpen: a session folder with a file held open (Windows
+// then refuses to delete the file) is hidden from List at once, removed
+// once the file is let go of, and PurgeDiscarded clears what is left.
+func TestRemoveDirHeldOpen(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Create(dir, Meta{Language: "en", Started: time.Now(), State: Ready})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(s.Path(MetaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := removeTries
+	removeTries = nil // one attempt: the file stays held
+	defer func() { removeTries = old }()
+	if err := RemoveDir(s.Dir); err == nil {
+		t.Skip("this file system deletes open files")
+	}
+	if len(List(dir)) != 0 {
+		t.Fatal("a folder being deleted is still listed")
+	}
+	if len(Recover(dir)) != 0 {
+		t.Fatal("a folder being deleted would be picked up again")
+	}
+	f.Close()
+	if n := PurgeDiscarded(dir); n != 1 {
+		t.Fatalf("purged %d, want 1", n)
+	}
+	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
+		t.Fatal("the folder is still there")
+	}
+}

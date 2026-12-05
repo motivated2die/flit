@@ -998,17 +998,12 @@ func (a *App) renameSession(s *session.Session, title string) {
 
 // cancelRecording stops the recording and throws it away.
 func (a *App) cancelRecording() {
-	rec := a.rec
-	if rec == nil {
+	if a.rec == nil {
 		a.abandonStart("discarded") // still starting: it goes before it began
 		return
 	}
 	logx.Printf("recording cancelled")
-	a.endRecording(false, false, func() { // once its files are closed and live transcription let go
-		a.removeSession(rec.sess)
-		a.reloadSessions()
-		a.invalidate()
-	})
+	a.endRecording(endDiscard, false)
 }
 
 // --- transcript blocks ------------------------------------------------------

@@ -236,7 +236,11 @@ func List(dataDir string) []*Session {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if s, err := Load(filepath.Join(Root(dataDir), e.Name())); err == nil {
+		dir := filepath.Join(Root(dataDir), e.Name())
+		if IsDiscarded(dir) { // being deleted (RemoveDir): never listed again
+			continue
+		}
+		if s, err := Load(dir); err == nil {
 			out = append(out, s)
 		}
 	}
