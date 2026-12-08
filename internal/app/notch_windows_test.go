@@ -271,3 +271,54 @@ func TestHomeGreeting(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayReadyClearsOnAcknowledge(t *testing.T) {
+	a := &App{dataDir: t.TempDir()}
+	s, err := session.Create(a.dataDir, session.Meta{Title: "Sync", Started: time.Now(), State: session.Ready})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ready transcript shows TrayReady dot.
+	a.lastReady = s
+	if st, _ := a.trayState(); st != ui.TrayReady {
+		t.Fatalf("trayState with lastReady = %v, want TrayReady", st)
+	}
+
+	// Closing the ready notch clears lastReady and returns trayState to TrayIdle.
+	a.onNotchButton("close")
+	if a.lastReady != nil {
+		t.Fatal("notch close did not clear lastReady")
+	}
+	if st, _ := a.trayState(); st != ui.TrayIdle {
+		t.Fatalf("trayState after notch close = %v, want TrayIdle", st)
+	}
+
+	// Opening the recording's page clears lastReady and returns trayState to TrayIdle.
+	a.lastReady = s
+	a.go_(pageSession + s.Meta.ID)
+	if a.lastReady != nil {
+		t.Fatal("navigating to session page did not clear lastReady")
+	}
+	if st, _ := a.trayState(); st != ui.TrayIdle {
+		t.Fatalf("trayState after go_ = %v, want TrayIdle", st)
+	}
+
+	// isLastReady matches reloaded session copies (different pointer, same Dir/ID).
+	a.lastReady = s
+	reloaded := &session.Session{Dir: s.Dir, Meta: session.Meta{ID: s.Meta.ID, State: session.Ready}}
+	if !a.isLastReady(reloaded) {
+		t.Fatal("isLastReady did not match reloaded session copy")
+	}
+
+	// Deleting the session clears lastReady and returns trayState to TrayIdle.
+	if !a.removeSession(reloaded) {
+		t.Fatal("removeSession returned false")
+	}
+	if a.lastReady != nil {
+		t.Fatal("removeSession did not clear lastReady")
+	}
+	if st, _ := a.trayState(); st != ui.TrayIdle {
+		t.Fatalf("trayState after removeSession = %v, want TrayIdle", st)
+	}
+}

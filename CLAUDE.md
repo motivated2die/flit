@@ -23,5 +23,6 @@ Write what was measured or read, with file paths or commit hashes, and keep gues
 
 ## Commits and builds
 
+- `main` is protected (changes reach `main` via pull requests after CI passes; see [docs/RELEASING.md](docs/RELEASING.md#everyday-changes)). When starting work on changes while on `main`, create and switch to a dedicated feature or fix branch (e.g., `feat/<topic>`, `fix/<topic>`) before committing.
 - On larger feature sweeps, make medium-sized, logical commits as each coherent layer lands rather than one large commit at the end.
 - After finishing a larger set of features or changes, run a release/dev build (`powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version <next-dev-version>`); the script runs `go vet ./...` and `go test ./...` as part of packaging, combining test and build verification in one pass.

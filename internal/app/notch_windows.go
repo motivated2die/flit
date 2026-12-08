@@ -91,14 +91,13 @@ func (a *App) onNotchButton(id string) {
 	case "open":
 		// The title of a ready transcript: straight to its recording.
 		if s := a.lastReady; s != nil {
-			a.lastReady = nil // acknowledged, as by copying it
-			a.syncNotch()
+			a.clearLastReady() // acknowledged, as by copying it
 			a.openPage(pageSession + s.Meta.ID)
-			a.refresh()
 		}
 	case "close":
-		if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
-			a.lastReady = nil
+		if a.lastReady != nil && (a.notch == nil || a.notch.View().Mode == ui.NotchReady) {
+			a.clearLastReady()
+			return
 		}
 		a.syncNotch()
 	}

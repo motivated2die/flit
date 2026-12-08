@@ -436,25 +436,53 @@ func (a *App) statusLine() string {
 	return "Idle"
 }
 
+func (a *App) trayState() (ui.TrayState, float64) {
+	switch {
+	case a.rec != nil:
+		return ui.TrayRecording, 0
+	case a.working != nil || a.status != "":
+		return ui.TrayTranscribing, a.progress
+	case a.detected != nil:
+		return ui.TrayDetected, 0
+	case a.failed != nil:
+		return ui.TrayError, 0
+	case a.lastReady != nil:
+		return ui.TrayReady, 0
+	}
+	return ui.TrayIdle, 0
+}
+
+func (a *App) isLastReady(s *session.Session) bool {
+	if a.lastReady == nil || s == nil {
+		return false
+	}
+	if a.lastReady == s {
+		return true
+	}
+	if a.lastReady.Dir != "" && s.Dir != "" && a.lastReady.Dir == s.Dir {
+		return true
+	}
+	return a.lastReady.Meta.ID != "" && a.lastReady.Meta.ID == s.Meta.ID
+}
+
+func (a *App) clearLastReady() {
+	if a.lastReady == nil {
+		return
+	}
+	a.lastReady = nil
+	if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
+		a.syncNotch()
+	}
+	a.refresh()
+}
+
 // refresh brings the tray icon and tooltip up to date.
 func (a *App) refresh() {
 	if a.tray == nil { // no tray yet (or in tests): just the window
 		a.invalidate()
 		return
 	}
-	state, p := ui.TrayIdle, 0.0
-	switch {
-	case a.rec != nil:
-		state = ui.TrayRecording
-	case a.working != nil || a.status != "":
-		state, p = ui.TrayTranscribing, a.progress
-	case a.detected != nil:
-		state = ui.TrayDetected
-	case a.failed != nil:
-		state = ui.TrayError
-	case a.lastReady != nil:
-		state = ui.TrayReady
-	}
+	state, p := a.trayState()
 	a.tray.SetState(state, p)
 	a.invalidate()
 	if a.panel != nil {
@@ -478,7 +506,7 @@ func (a *App) copyTranscript(s *session.Session, markdown bool) {
 		return
 	}
 	a.showMessage("Transcript copied", fmt.Sprintf("%d words", countWordsIn(text)), false)
-	if a.lastReady == s {
+	if a.isLastReady(s) {
 		a.lastReady = nil // acknowledged: back to idle
 	}
 	a.refresh()
@@ -498,14 +526,12 @@ func (a *App) copyTranscriptAs(s *session.Session, markdown bool, key string) {
 		logx.Printf("copy: %v", err)
 		return
 	}
-	if a.lastReady == s {
-		a.lastReady = nil
-		if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
-			a.syncNotch()
-		}
-	}
 	a.copied, a.copiedAt = key, time.Now()
-	a.refresh()
+	if a.isLastReady(s) {
+		a.clearLastReady()
+	} else {
+		a.refresh()
+	}
 	time.AfterFunc(copiedFor, func() { a.tray.Post(a.invalidate) })
 }
 
