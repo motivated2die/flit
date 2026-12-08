@@ -28,8 +28,12 @@ func (a *App) initNotch() {
 	n.OnAutoHide = func() {
 		if a.joinPrompt != nil {
 			a.clearJoinPrompt()
-			if a.stashedNotes != "" {
-				a.syncNotch()
+			if a.working != nil || a.status != "" || a.lastReady != nil || a.stashedNotes != "" {
+				if a.tray != nil {
+					a.tray.Post(a.syncNotch)
+				} else {
+					a.syncNotch()
+				}
 			}
 		}
 	}
@@ -87,14 +91,13 @@ func (a *App) onNotchButton(id string) {
 	case "open":
 		// The title of a ready transcript: straight to its recording.
 		if s := a.lastReady; s != nil {
-			a.lastReady = nil // acknowledged, as by copying it
-			a.syncNotch()
+			a.clearLastReady() // acknowledged, as by copying it
 			a.openPage(pageSession + s.Meta.ID)
-			a.refresh()
 		}
 	case "close":
-		if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
-			a.lastReady = nil
+		if a.lastReady != nil && (a.notch == nil || a.notch.View().Mode == ui.NotchReady) {
+			a.clearLastReady()
+			return
 		}
 		a.syncNotch()
 	}
@@ -132,11 +135,27 @@ func (a *App) showPrompt(c detect.Candidate) {
 
 const (
 	joinPromptLead     = time.Minute
-	joinPromptDuration = 15 * time.Second
+	joinPromptDuration = time.Minute
 )
 
+func joinPromptView(m calendar.Meeting, now time.Time) ui.NotchView {
+	detail := "starts in 1 min"
+	if m.Start.Sub(now) <= 15*time.Second {
+		detail = "starting now"
+	}
+	return ui.NotchView{
+		Mode:      ui.NotchPrompt,
+		Title:     shorten(m.Title, 36),
+		Detail:    detail,
+		CountFrom: now,
+		CountFor:  joinPromptDuration,
+		AutoHide:  joinPromptDuration,
+		Buttons:   []ui.NotchButton{{ID: "join", Label: "Join", Primary: true}, {ID: "join-close", Label: "Close"}},
+	}
+}
+
 // showJoinPrompt opens the notch 1 minute before a calendar meeting with a
-// Join link, a Close button, and a 15-second sweeping progress background.
+// Join link, a Close button, and a 1-minute sweeping progress background.
 // Joining opens the meeting link without starting a recording (recording
 // starts naturally once the meeting app opens).
 func (a *App) showJoinPrompt(m calendar.Meeting) {
@@ -155,19 +174,7 @@ func (a *App) showJoinPrompt(m calendar.Meeting) {
 		}
 		return
 	}
-	detail := "starts in 1 min"
-	if m.Start.Sub(now) <= 15*time.Second {
-		detail = "starting now"
-	}
-	a.notch.Show(ui.NotchView{
-		Mode:      ui.NotchPrompt,
-		Title:     shorten(m.Title, 36),
-		Detail:    detail,
-		CountFrom: now,
-		CountFor:  joinPromptDuration,
-		AutoHide:  joinPromptDuration,
-		Buttons:   []ui.NotchButton{{ID: "join", Label: "Join", Primary: true}, {ID: "join-close", Label: "Close"}},
-	})
+	a.notch.Show(joinPromptView(m, now))
 }
 
 func (a *App) clearJoinPrompt() {
@@ -271,15 +278,24 @@ func (a *App) showWorking(start bool) {
 	a.notch.Show(v)
 }
 
+func readyNotchView(words int) ui.NotchView {
+	return ui.NotchView{
+		Mode:    ui.NotchReady,
+		Title:   "Transcript ready",
+		Detail:  fmt.Sprintf("%d words", words),
+		TitleID: "open",
+		Buttons: []ui.NotchButton{{ID: "close", Label: "Close"}, {ID: "copy", Label: "Copy", Primary: true}},
+	}
+}
+
 func (a *App) showReady(s *session.Session, words int) {
 	if a.notch == nil {
 		a.onNotify = func() { a.copyTranscript(s, false) }
 		a.tray.Notify("Transcript ready", fmt.Sprintf("%d words. Click to copy them.", words))
 		return
 	}
-	// It stays (collapsed when left alone) until the user copies or closes.
-	a.notch.Show(ui.NotchView{Mode: ui.NotchReady, Title: "Transcript ready", Detail: fmt.Sprintf("%d words", words), Collapsible: true, TitleID: "open",
-		Buttons: []ui.NotchButton{{ID: "close", Label: "Close"}, {ID: "copy", Label: "Copy", Primary: true}}})
+	// Stays expanded until the user opens, copies, or closes it.
+	a.notch.Show(readyNotchView(words))
 }
 
 func (a *App) showMessage(title, detail string, warning bool) {

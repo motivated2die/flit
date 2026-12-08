@@ -128,8 +128,6 @@ type NotchLayout struct {
 	// Link is the title and detail when they are a link (TitleID).
 	Link   RectF
 	LinkID string
-	// Finished: the collapsed Ready capsule's check and word.
-	Check, Word RectF
 }
 
 // Measurer measures text width in device pixels.
@@ -456,10 +454,10 @@ func Clock(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-// Collapsing: a view marked Collapsible (recording, transcribing, a ready
-// transcript) shrinks to a small capsule after CollapseAfter without
-// interaction; collapsed, it lets clicks through to what lies behind, and
-// the pointer resting on it for ExpandHover expands it again.
+// Collapsing: a view marked Collapsible (recording, transcribing) shrinks to a
+// small capsule after CollapseAfter without interaction; collapsed, it lets
+// clicks through to what lies behind, and the pointer resting on it for
+// ExpandHover expands it again.
 const (
 	CollapseAfter = 3 * time.Second
 	ExpandHover   = time.Second
@@ -559,13 +557,9 @@ func StashedLayout(recording bool, scale float32) NotchLayout {
 	return NotchLayout{W: px(w), H: px(notchStashedH)}
 }
 
-// notchTinyFont is the collapsed capsule's word: as small as still reads.
-var notchTinyFont = Font{Family: "Segoe UI", Size: 8, Weight: 600}
-
 // CollapsedLayoutFor is the small capsule for v: stashed notes keep a taller
-// grab-handle capsule; a finished transcript widens it just enough for a check
-// mark and "Finished".
-func CollapsedLayoutFor(v NotchView, scale float32, measure Measurer) NotchLayout {
+// grab-handle capsule, and HideCollapsed hides it completely.
+func CollapsedLayoutFor(v NotchView, scale float32) NotchLayout {
 	if v.StashedNotes || v.Mode == NotchStashed {
 		return StashedLayout(v.Mode == NotchRecording, scale)
 	}
@@ -574,19 +568,5 @@ func CollapsedLayoutFor(v NotchView, scale float32, measure Measurer) NotchLayou
 		l.H = 0
 		return l
 	}
-	if v.Mode != NotchReady {
-		return l
-	}
-	px := func(f float32) float32 { return float32(math.Round(float64(f * scale))) }
-	f := notchTinyFont
-	f.Size *= scale
-	x := px(9)
-	l.Check = RectF{x, 0, x + px(8), l.H}
-	x = l.Check.R + px(3)
-	l.Word = RectF{x, 0, x + measure(NotchFinished, f) + 1, l.H}
-	l.W = max(l.W, l.Word.R+px(9))
 	return l
 }
-
-// NotchFinished is the collapsed Ready capsule's word.
-const NotchFinished = "Finished"

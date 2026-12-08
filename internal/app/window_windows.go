@@ -92,6 +92,9 @@ func (a *App) openWindow() {
 		a.stashedNotes = ""
 		a.syncNotch()
 	}
+	if a.lastReady != nil && a.page == pageSession+a.lastReady.Meta.ID {
+		a.clearLastReady()
+	}
 	if a.win == nil {
 		if a.tray != nil { // none in tests
 			a.showStatus()
@@ -135,6 +138,9 @@ func (a *App) go_(page string) {
 	}
 	a.personErr = ""
 	a.page = page
+	if a.lastReady != nil && page == pageSession+a.lastReady.Meta.ID {
+		a.clearLastReady()
+	}
 	if page == pageRecordings || page == pagePeople || strings.HasPrefix(page, pageSession) {
 		if a.vaultReady() {
 			a.reloadSessionsSoon()

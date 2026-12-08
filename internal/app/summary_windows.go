@@ -154,6 +154,9 @@ func (a *App) writeSummary(s *session.Session) {
 	if a.sumRun != nil || s.Meta.State != session.Ready || a.summaryWait() != "" {
 		return
 	}
+	if a.isLastReady(s) {
+		a.clearLastReady()
+	}
 	a.saveAllNotes()
 	// One model in memory at a time: the speech worker, idle (nothing is
 	// being transcribed), goes first.

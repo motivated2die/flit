@@ -25,7 +25,7 @@ func notchViews(now time.Time) map[string]NotchView {
 		"stash-drop":       {Mode: NotchStashDrop, Title: "Stash the notes"},
 		"stash-drop-ready": {Mode: NotchStashDrop, Title: "Stash the notes", Highlight: true},
 		"stashed":          {Mode: NotchStashed, StashedNotes: true},
-		"join": {Mode: NotchPrompt, Title: "Weekly sync", Detail: "starts in 1 min", CountFrom: now.Add(-6 * time.Second), CountFor: 15 * time.Second,
+		"join": {Mode: NotchPrompt, Title: "Weekly sync", Detail: "starts in 1 min", CountFrom: now.Add(-24 * time.Second), CountFor: time.Minute,
 			Buttons: []NotchButton{{ID: "join", Label: "Join", Primary: true}, {ID: "join-close", Label: "Close"}}},
 	}
 }
@@ -80,10 +80,10 @@ func TestNotchRender(t *testing.T) {
 			}
 		}
 		// The collapsed capsules, and each half-way through a hover to open.
-		for _, mode := range []NotchMode{NotchRecording, NotchWorking, NotchReady} {
+		for _, mode := range []NotchMode{NotchRecording, NotchWorking} {
 			for _, hp := range []float64{0, 0.6} {
 				v := NotchView{Mode: mode, Progress: 0.6}
-				lay := CollapsedLayoutFor(v, scale, Measure)
+				lay := CollapsedLayoutFor(v, scale)
 				f := notchFrame{view: v, layout: lay, scale: scale, slide: 1, rise: 1, width: lay.W, height: lay.H, content: 1,
 					collapsed: true, hoverProgress: hp, levels: [2]float32{0.7, 0.4}, progress: 0.6, now: now, born: now.Add(-700 * time.Millisecond)}
 				if err := renderNotch(s, f); err != nil {
@@ -127,7 +127,7 @@ func save(t *testing.T, path string, img *image.RGBA) {
 }
 
 // TestCollapsedCueStaysCentred: while the collapsed capsule swells under
-// the pointer, its cue (here the check and "Finished") stays where it is.
+// the pointer, its cue (here the transcribing progress bar) stays where it is.
 func TestCollapsedCueStaysCentred(t *testing.T) {
 	scale := float32(1.5)
 	w, h := notchSurfaceSize(scale)
@@ -137,11 +137,11 @@ func TestCollapsedCueStaysCentred(t *testing.T) {
 	}
 	defer s.Free()
 	now := time.Now()
-	v := NotchView{Mode: NotchReady}
-	lay := CollapsedLayoutFor(v, scale, Measure)
+	v := NotchView{Mode: NotchWorking, Progress: 1}
+	lay := CollapsedLayoutFor(v, scale)
 	centre := func(hp float64) float64 {
 		f := notchFrame{view: v, layout: lay, scale: scale, slide: 1, rise: 1, width: lay.W, height: lay.H, content: 1,
-			collapsed: true, hoverProgress: hp, now: now, born: now}
+			collapsed: true, hoverProgress: hp, progress: 1, now: now, born: now}
 		if err := renderNotch(s, f); err != nil {
 			t.Fatal(err)
 		}

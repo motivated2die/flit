@@ -115,16 +115,14 @@ func TestTitleLink(t *testing.T) {
 	}
 }
 
-func TestCollapsedFinished(t *testing.T) {
-	measure := func(s string, f Font) float32 { return float32(len(s)) * f.Size * 0.55 }
+func TestCollapsedLayout(t *testing.T) {
 	for _, sc := range []float32{1, 1.5} {
-		l := CollapsedLayoutFor(NotchView{Mode: NotchReady}, sc, measure)
 		plain := CollapsedLayout(sc)
-		if l.H != plain.H || l.Word.R > l.W || l.Check.R > l.Word.L || l.Word.W() <= 0 {
-			t.Fatalf("scale %v: %+v", sc, l)
-		}
-		if l2 := CollapsedLayoutFor(NotchView{Mode: NotchRecording}, sc, measure); l2.W != plain.W {
-			t.Fatalf("recording capsule changed: %v", l2.W)
+		for _, mode := range []NotchMode{NotchRecording, NotchWorking, NotchReady} {
+			l := CollapsedLayoutFor(NotchView{Mode: mode}, sc)
+			if l.W != plain.W || l.H != plain.H {
+				t.Fatalf("scale %v mode %v: got %vx%v, want %vx%v", sc, mode, l.W, l.H, plain.W, plain.H)
+			}
 		}
 	}
 }
@@ -215,7 +213,7 @@ func TestStashedAndDropLayouts(t *testing.T) {
 	if stashedIdle.W != notchStashedW || stashedIdle.H != notchStashedH {
 		t.Fatalf("stashed idle layout: %+v", stashedIdle)
 	}
-	stashedRec := CollapsedLayoutFor(NotchView{Mode: NotchRecording, StashedNotes: true}, 1, fixedMeasure)
+	stashedRec := CollapsedLayoutFor(NotchView{Mode: NotchRecording, StashedNotes: true}, 1)
 	if stashedRec.W != notchStashedRW || stashedRec.H != notchStashedH {
 		t.Fatalf("stashed recording layout: %+v", stashedRec)
 	}
@@ -248,12 +246,12 @@ func TestRecordingChevronAndHideCollapsed(t *testing.T) {
 	}
 
 	// HideCollapsed collapses height to 0 (fully hidden), unless notes are stashed.
-	hidden := CollapsedLayoutFor(v, 1, fixedMeasure)
+	hidden := CollapsedLayoutFor(v, 1)
 	if hidden.H != 0 {
 		t.Fatalf("HideCollapsed height = %v, want 0", hidden.H)
 	}
 	v.StashedNotes = true
-	stashed := CollapsedLayoutFor(v, 1, fixedMeasure)
+	stashed := CollapsedLayoutFor(v, 1)
 	if stashed.H != notchStashedH {
 		t.Fatalf("StashedNotes should keep grab handle height %v, got %v", notchStashedH, stashed.H)
 	}

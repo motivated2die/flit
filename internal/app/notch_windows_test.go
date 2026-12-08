@@ -56,6 +56,45 @@ func TestNotchJoinPromptState(t *testing.T) {
 	}
 }
 
+func TestNotchJoinPromptFullMinuteAndReadyStaysExpanded(t *testing.T) {
+	if joinPromptDuration != time.Minute {
+		t.Fatalf("joinPromptDuration = %v, want 1m", joinPromptDuration)
+	}
+	now := time.Date(2026, 12, 8, 10, 59, 0, 0, time.UTC)
+	soon := calendar.Meeting{
+		UID:   "m1",
+		Title: "Design review",
+		Start: now.Add(time.Minute),
+		End:   now.Add(31 * time.Minute),
+		Link:  "https://meet.example/design",
+	}
+	v1 := joinPromptView(soon, now)
+	if v1.CountFor != time.Minute || v1.AutoHide != time.Minute {
+		t.Fatalf("joinPromptView timing = (CountFor=%v, AutoHide=%v), want (1m, 1m)", v1.CountFor, v1.AutoHide)
+	}
+	if v1.Detail != "starts in 1 min" {
+		t.Fatalf("joinPromptView detail at 1m = %q, want 'starts in 1 min'", v1.Detail)
+	}
+	v2 := joinPromptView(soon, now.Add(50*time.Second))
+	if v2.Detail != "starting now" {
+		t.Fatalf("joinPromptView detail at 10s = %q, want 'starting now'", v2.Detail)
+	}
+
+	rv := readyNotchView(128)
+	if rv.Mode != ui.NotchReady || rv.Collapsible || rv.AutoHide != 0 || rv.TitleID != "open" {
+		t.Fatalf("unexpected readyNotchView = %+v", rv)
+	}
+	if len(rv.Buttons) != 2 || rv.Buttons[0].ID != "close" || rv.Buttons[1].ID != "copy" {
+		t.Fatalf("unexpected readyNotchView buttons = %+v", rv.Buttons)
+	}
+	var c ui.Collapser
+	c.Expand(now)
+	c.StepWithPolicy(now.Add(10*time.Minute), ui.CollapsePolicy{Collapsible: rv.Collapsible, HoverDelay: rv.HoverDelay}, false, false)
+	if c.Collapsed {
+		t.Fatal("ready notch collapsed even though Collapsible is false")
+	}
+}
+
 func TestPanelIdleUsesHomeGreeting(t *testing.T) {
 	a := &App{dataDir: t.TempDir()}
 	a.cfg.FirstName = "Moritz"
@@ -230,5 +269,56 @@ func TestHomeGreeting(t *testing.T) {
 		if g.text == "Burning the midnight oil" && g.activeAt(14) {
 			t.Fatal("Burning the midnight oil active at 14:00")
 		}
+	}
+}
+
+func TestTrayReadyClearsOnAcknowledge(t *testing.T) {
+	a := &App{dataDir: t.TempDir()}
+	s, err := session.Create(a.dataDir, session.Meta{Title: "Sync", Started: time.Now(), State: session.Ready})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ready transcript shows TrayReady dot.
+	a.lastReady = s
+	if st, _ := a.trayState(); st != ui.TrayReady {
+		t.Fatalf("trayState with lastReady = %v, want TrayReady", st)
+	}
+
+	// Closing the ready notch clears lastReady and returns trayState to TrayIdle.
+	a.onNotchButton("close")
+	if a.lastReady != nil {
+		t.Fatal("notch close did not clear lastReady")
+	}
+	if st, _ := a.trayState(); st != ui.TrayIdle {
+		t.Fatalf("trayState after notch close = %v, want TrayIdle", st)
+	}
+
+	// Opening the recording's page clears lastReady and returns trayState to TrayIdle.
+	a.lastReady = s
+	a.go_(pageSession + s.Meta.ID)
+	if a.lastReady != nil {
+		t.Fatal("navigating to session page did not clear lastReady")
+	}
+	if st, _ := a.trayState(); st != ui.TrayIdle {
+		t.Fatalf("trayState after go_ = %v, want TrayIdle", st)
+	}
+
+	// isLastReady matches reloaded session copies (different pointer, same Dir/ID).
+	a.lastReady = s
+	reloaded := &session.Session{Dir: s.Dir, Meta: session.Meta{ID: s.Meta.ID, State: session.Ready}}
+	if !a.isLastReady(reloaded) {
+		t.Fatal("isLastReady did not match reloaded session copy")
+	}
+
+	// Deleting the session clears lastReady and returns trayState to TrayIdle.
+	if !a.removeSession(reloaded) {
+		t.Fatal("removeSession returned false")
+	}
+	if a.lastReady != nil {
+		t.Fatal("removeSession did not clear lastReady")
+	}
+	if st, _ := a.trayState(); st != ui.TrayIdle {
+		t.Fatalf("trayState after removeSession = %v, want TrayIdle", st)
 	}
 }
