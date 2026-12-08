@@ -217,11 +217,10 @@ func (f notchFrame) drawIcon(p *Painter, rc RectF, fade func(ColorF) ColorF) {
 }
 
 // drawCollapsed draws the small capsule's cue: a breathing red dot in the
-// left end and the mic level across the rest while recording, a filling
-// bar while transcribing, a check and "Finished" when a transcript is
-// ready. The cue keeps the capsule's resting size, centred on the capsule
-// as it is now: while the capsule swells under the pointer or changes
-// size, it grows around the cue, which stays where it is.
+// left end and the mic level across the rest while recording, or a filling
+// bar while transcribing. The cue keeps the capsule's resting size, centred on
+// the capsule as it is now: while the capsule swells under the pointer or
+// changes size, it grows around the cue, which stays where it is.
 func (f notchFrame) drawCollapsed(p *Painter, rc RectF, a float32) {
 	cx, cy := (rc.L+rc.R)/2, (rc.T+rc.B)/2
 	l := f.layout
@@ -271,16 +270,6 @@ func (f notchFrame) drawCollapsed(p *Painter, rc RectF, a float32) {
 		if f.progress > 0 {
 			p.RoundRect(RectF{bar.L, bar.T, bar.L + max(bh, bw*min(1, f.progress)), bar.B}, bh/2, fade(RGBA(ColText, 1)))
 		}
-	case NotchReady:
-		if l.Word.W() == 0 { // no room measured: the dot, as before
-			p.Circle(cx, cy, 2.8*s, fade(RGBA(ColText, 1)))
-			return
-		}
-		at := func(r RectF) RectF { return RectF{box.L + r.L, box.T + r.T, box.L + r.R, box.T + r.B} }
-		DrawIcon(p, GlyphCheck, at(l.Check), 9*s, fade(RGBA(ColText, 1)))
-		tf := notchTinyFont
-		tf.Size *= s
-		p.Text(NotchFinished, at(l.Word), tf, fade(RGBA(ColText, 0.92)))
 	default:
 		p.Circle(cx, cy, 2.4*s, fade(notchMuted()))
 	}

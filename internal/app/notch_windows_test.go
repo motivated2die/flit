@@ -56,6 +56,45 @@ func TestNotchJoinPromptState(t *testing.T) {
 	}
 }
 
+func TestNotchJoinPromptFullMinuteAndReadyStaysExpanded(t *testing.T) {
+	if joinPromptDuration != time.Minute {
+		t.Fatalf("joinPromptDuration = %v, want 1m", joinPromptDuration)
+	}
+	now := time.Date(2026, 12, 8, 10, 59, 0, 0, time.UTC)
+	soon := calendar.Meeting{
+		UID:   "m1",
+		Title: "Design review",
+		Start: now.Add(time.Minute),
+		End:   now.Add(31 * time.Minute),
+		Link:  "https://meet.example/design",
+	}
+	v1 := joinPromptView(soon, now)
+	if v1.CountFor != time.Minute || v1.AutoHide != time.Minute {
+		t.Fatalf("joinPromptView timing = (CountFor=%v, AutoHide=%v), want (1m, 1m)", v1.CountFor, v1.AutoHide)
+	}
+	if v1.Detail != "starts in 1 min" {
+		t.Fatalf("joinPromptView detail at 1m = %q, want 'starts in 1 min'", v1.Detail)
+	}
+	v2 := joinPromptView(soon, now.Add(50*time.Second))
+	if v2.Detail != "starting now" {
+		t.Fatalf("joinPromptView detail at 10s = %q, want 'starting now'", v2.Detail)
+	}
+
+	rv := readyNotchView(128)
+	if rv.Mode != ui.NotchReady || rv.Collapsible || rv.AutoHide != 0 || rv.TitleID != "open" {
+		t.Fatalf("unexpected readyNotchView = %+v", rv)
+	}
+	if len(rv.Buttons) != 2 || rv.Buttons[0].ID != "close" || rv.Buttons[1].ID != "copy" {
+		t.Fatalf("unexpected readyNotchView buttons = %+v", rv.Buttons)
+	}
+	var c ui.Collapser
+	c.Expand(now)
+	c.StepWithPolicy(now.Add(10*time.Minute), ui.CollapsePolicy{Collapsible: rv.Collapsible, HoverDelay: rv.HoverDelay}, false, false)
+	if c.Collapsed {
+		t.Fatal("ready notch collapsed even though Collapsible is false")
+	}
+}
+
 func TestPanelIdleUsesHomeGreeting(t *testing.T) {
 	a := &App{dataDir: t.TempDir()}
 	a.cfg.FirstName = "Moritz"

@@ -153,6 +153,9 @@ func (a *App) deleteAllRecordings() {
 		}
 	}
 	a.lastReady = nil
+	if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
+		a.syncNotch()
+	}
 	logx.Printf("deleted %d recordings", n)
 	a.afterCleanup()
 }
@@ -344,6 +347,9 @@ func (a *App) removeSession(s *session.Session) bool {
 	logx.Printf("deleted %s", s.Meta.ID)
 	if a.lastReady != nil && a.lastReady.Dir == s.Dir {
 		a.lastReady = nil
+		if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
+			a.syncNotch()
+		}
 	}
 	a.forget(s)
 	return true

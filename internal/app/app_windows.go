@@ -500,6 +500,9 @@ func (a *App) copyTranscriptAs(s *session.Session, markdown bool, key string) {
 	}
 	if a.lastReady == s {
 		a.lastReady = nil
+		if a.notch != nil && a.notch.View().Mode == ui.NotchReady {
+			a.syncNotch()
+		}
 	}
 	a.copied, a.copiedAt = key, time.Now()
 	a.refresh()

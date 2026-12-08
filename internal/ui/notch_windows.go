@@ -331,7 +331,7 @@ func (n *Notch) place() {
 
 func (n *Notch) layout(now time.Time) NotchLayout {
 	if n.col.Collapsed {
-		return CollapsedLayoutFor(n.view, n.scale, Measure)
+		return CollapsedLayoutFor(n.view, n.scale)
 	}
 	return Layout(n.view, n.scale, now, Measure)
 }
