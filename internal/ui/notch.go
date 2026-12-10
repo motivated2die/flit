@@ -570,3 +570,84 @@ func CollapsedLayoutFor(v NotchView, scale float32) NotchLayout {
 	}
 	return l
 }
+
+// Stash drop-zone geometry in logical pixels around the "Stash the notes"
+// notch capsule (~168×34 logical px centred at the top of the primary work
+// area). The zone forms an asymmetric rounded region around the capsule:
+// forgiving below and beside the notch, with a small upward overshoot pocket
+// above work.T so users with a secondary monitor stacked above the primary
+// screen can still stash comfortably near the notch while using the rest of
+// the upper monitor normally.
+const (
+	notchStashCapHalfW = 84 // logical half-width of the "Stash the notes" capsule
+	notchStashCapH     = notchHeight
+	notchStashPadX     = 146 // logical horizontal reach past each capsule edge (230 total half-width)
+	notchStashPadBelow = 36  // logical reach below the capsule bottom (70 below work.T)
+	notchStashPadAbove = 56  // logical overshoot reach above work.T (small pocket on a top monitor / top taskbar)
+	notchStashWinTopIn = 12  // logical margin below work.T for the window-top-edge fallback
+	notchStashWinTopUp = 16  // logical margin above work.T for the window-top-edge fallback
+	notchStashMaxCurY  = 96  // max cursor distance below work.T for the window-top-edge fallback
+)
+
+// inNotchStashZone reports whether a dragged floating notes window (cursor at
+// (cx, cy), window top edge at winTop, in virtual screen pixels) is physically
+// close enough to the notch centred on [workL..workR] at y=workT to stash.
+// scale is the primary monitor's notch scale (>= 1); aboveScale is the scale
+// of the space above workT (the upper monitor's DPI*zoom when stacked above,
+// or scale otherwise).
+func inNotchStashZone(workL, workT, workR int32, scale, aboveScale float32, cx, cy, winTop int32) bool {
+	if workR <= workL {
+		return false
+	}
+	s := max(float32(1), scale)
+	as := max(float32(1), aboveScale)
+
+	centerX := float64(workL+workR) / 2
+	capHalfW := float64(notchStashCapHalfW * s)
+	capH := float64(notchStashCapH * s)
+	padX := float64(notchStashPadX * s)
+	padBelow := float64(notchStashPadBelow * s)
+	padAbove := float64(notchStashPadAbove * as)
+
+	dx := math.Abs(float64(cx)-centerX) - capHalfW
+	if dx < 0 {
+		dx = 0
+	}
+	if dx > padX {
+		return false
+	}
+
+	topY := float64(workT)
+	botY := topY + capH
+	y := float64(cy)
+
+	var dy, padY float64
+	switch {
+	case y < topY:
+		dy = topY - y
+		padY = padAbove
+	case y > botY:
+		dy = y - botY
+		padY = padBelow
+	default:
+		return true
+	}
+	if dy <= padY {
+		nx := dx / padX
+		ny := dy / padY
+		if nx*nx+ny*ny <= 1 {
+			return true
+		}
+	}
+
+	// Primary-screen fallback when the window's top edge directly touches the
+	// notch (e.g. dragging from the bottom edge of the toolbar under mixed
+	// DPI). Restricted to y >= topY so it never extends onto an upper monitor.
+	if y >= topY && y <= topY+float64(notchStashMaxCurY*s) {
+		wt := float64(winTop)
+		if wt >= topY-float64(notchStashWinTopUp*s) && wt <= topY+float64(notchStashWinTopIn*s) {
+			return true
+		}
+	}
+	return false
+}

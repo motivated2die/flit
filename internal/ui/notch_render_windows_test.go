@@ -164,3 +164,29 @@ func TestCollapsedCueStaysCentred(t *testing.T) {
 		t.Fatalf("the cue moved from x %.1f to %.1f as the capsule swelled", a, b)
 	}
 }
+
+func TestNotchInStashZone(t *testing.T) {
+	n := &Notch{
+		scale: 1,
+		dpi:   1,
+		zoom:  1,
+	}
+	n.work.L, n.work.T, n.work.R, n.work.B = 0, 0, 1920, 1040
+
+	cases := []struct {
+		name           string
+		cx, cy, winTop int32
+		want           bool
+	}{
+		{"inside-notch", 960, 20, -10, true},
+		{"just-above-seam", 960, -25, -55, true},
+		{"high-on-upper-monitor", 960, -400, -430, false},
+		{"far-left-seam", 150, 10, -20, false},
+		{"far-right-upper", 1700, -200, -230, false},
+	}
+	for _, tc := range cases {
+		if got := n.InStashZone(tc.cx, tc.cy, tc.winTop); got != tc.want {
+			t.Errorf("%s (%d,%d,%d): got %v, want %v", tc.name, tc.cx, tc.cy, tc.winTop, got, tc.want)
+		}
+	}
+}
