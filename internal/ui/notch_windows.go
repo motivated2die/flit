@@ -232,19 +232,37 @@ func (n *Notch) Hide() {
 }
 
 // InStashZone reports whether a floating window being dragged (cursor at
-// (cx, cy), window top edge at winTop, in screen pixels) is in the top-center
-// drop zone to stash notes into the notch.
+// (cx, cy), window top edge at winTop, in virtual screen pixels) is close
+// enough to the notch to stash notes into it.
 func (n *Notch) InStashZone(cx, cy, winTop int32) bool {
 	if n.scale == 0 || n.work.R <= n.work.L {
 		n.place()
 	}
 	s := max(float32(1), n.scale)
-	centerX := (n.work.L + n.work.R) / 2
-	halfBand := max(int32(260*s), (n.work.R-n.work.L)/3)
-	if cx < centerX-halfBand || cx > centerX+halfBand {
-		return false
+	aboveScale := s
+	if cy < n.work.T {
+		aboveScale = n.monitorScaleAt(cx, cy)
 	}
-	return cy <= n.work.T+int32(64*s) || winTop <= n.work.T+int32(10*s)
+	return inNotchStashZone(n.work.L, n.work.T, n.work.R, s, aboveScale, cx, cy, winTop)
+}
+
+func (n *Notch) monitorScaleAt(cx, cy int32) float32 {
+	dpi := n.dpi
+	if dpi <= 0 {
+		dpi = 1
+	}
+	mon, _, _ := procMonitorFromPoint.Call(uintptr(uint32(cx))|uintptr(uint32(cy))<<32, monitorNearest)
+	if mon != 0 && procGetDpiForMonitor.Find() == nil {
+		var dx, dy uint32
+		if r, _, _ := procGetDpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); r == 0 && dx > 0 {
+			dpi = float32(dx) / 96
+		}
+	}
+	zoom := n.zoom
+	if zoom <= 0 {
+		zoom = 1
+	}
+	return max(float32(1), dpi*zoom)
 }
 
 // showingStashedHandle reports whether the notch is currently displaying the
@@ -694,6 +712,8 @@ func notchProc(hwnd uintptr, m uint32, w, l uintptr) uintptr {
 		if n.Visible() {
 			n.place()
 			n.tick()
+		} else {
+			n.work = struct{ L, T, R, B int32 }{}
 		}
 		return 0
 	}

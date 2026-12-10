@@ -336,3 +336,67 @@ func TestNotchRecordingLevelBarMuteHits(t *testing.T) {
 		t.Fatalf("right bar hit %q, want mute-them", hit)
 	}
 }
+
+func TestNotchStashZone(t *testing.T) {
+	type tc struct {
+		name           string
+		workL          int32
+		workT          int32
+		workR          int32
+		scale          float32
+		aboveScale     float32
+		cx, cy, winTop int32
+		want           bool
+	}
+	cases := []tc{
+		// Primary 1920x1080 @ 1x
+		{"primary-capsule-center", 0, 0, 1920, 1, 1, 960, 17, -13, true},
+		{"primary-below-near", 0, 0, 1920, 1, 1, 960, 64, 34, true},
+		{"primary-below-edge", 0, 0, 1920, 1, 1, 960, 70, 40, true},
+		{"primary-below-outside", 0, 0, 1920, 1, 1, 960, 75, 45, false},
+		{"primary-mid-screen", 0, 0, 1920, 1, 1, 960, 300, 270, false},
+		{"primary-right-handle", 0, 0, 1920, 1, 1, 960 + 155, 20, -10, true},
+		{"primary-far-left-top", 0, 0, 1920, 1, 1, 200, 10, -20, false},
+		{"primary-far-right-top", 0, 0, 1920, 1, 1, 1720, 10, -20, false},
+		{"ultrawide-side-top", 0, 0, 3440, 1, 1, 1720 + 500, 10, -20, false},
+
+		// Secondary monitor stacked above primary (y < 0)
+		{"upper-overshoot-pocket", 0, 0, 1920, 1, 1, 960, -20, -50, true},
+		{"upper-overshoot-boundary", 0, 0, 1920, 1, 1, 960, -56, -86, true},
+		{"upper-past-overshoot", 0, 0, 1920, 1, 1, 960, -57, -87, false},
+		{"upper-mid-screen", 0, 0, 1920, 1, 1, 960, -300, -330, false},
+		{"upper-top-screen", 0, 0, 1920, 1, 1, 960, -900, -930, false},
+		{"upper-seam-left", 0, 0, 1920, 1, 1, 400, -10, -40, false},
+		{"upper-seam-right", 0, 0, 1920, 1, 1, 1520, -10, -40, false},
+		{"upper-diagonal-inside", 0, 0, 1920, 1, 1, 960 + 120, -30, -60, true},
+		{"upper-diagonal-outside", 0, 0, 1920, 1, 1, 960 + 190, -45, -75, false},
+
+		// Mixed DPI stacked monitors
+		{"mixed-4k-primary-1080p-upper-inside", 0, 0, 3840, 2, 1, 1920, -50, -80, true},
+		{"mixed-4k-primary-1080p-upper-outside", 0, 0, 3840, 2, 1, 1920, -65, -95, false},
+		{"mixed-1080p-primary-4k-upper-inside", 0, 0, 1920, 1, 2, 960, -100, -140, true},
+		{"mixed-1080p-primary-4k-upper-outside", 0, 0, 1920, 1, 2, 960, -120, -160, false},
+
+		// Primary top-docked taskbar (workT = 40)
+		{"top-taskbar-inside", 0, 40, 1920, 1, 1, 960, 10, -20, true},
+		{"top-taskbar-upper-monitor", 0, 40, 1920, 1, 1, 960, -25, -55, false},
+
+		// Window-top-edge primary fallback
+		{"wintop-fallback-inside", 0, 0, 1920, 1, 1, 960, 82, 6, true},
+		{"wintop-fallback-cursor-too-low", 0, 0, 1920, 1, 1, 960, 120, 6, false},
+		{"wintop-fallback-upper-monitor", 0, 0, 1920, 1, 1, 960, -80, 0, false},
+
+		// Empty / invalid work rect
+		{"empty-work-rect", 0, 0, 0, 1, 1, 0, 0, 0, false},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := inNotchStashZone(c.workL, c.workT, c.workR, c.scale, c.aboveScale, c.cx, c.cy, c.winTop)
+			if got != c.want {
+				t.Fatalf("inNotchStashZone(work=[%d,%d,%d], scale=%.2f, aboveScale=%.2f, cx=%d, cy=%d, winTop=%d) = %v, want %v",
+					c.workL, c.workT, c.workR, c.scale, c.aboveScale, c.cx, c.cy, c.winTop, got, c.want)
+			}
+		})
+	}
+}
