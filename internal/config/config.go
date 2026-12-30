@@ -67,7 +67,7 @@ type Config struct {
 	// NoUpdateCheck stops the twice-daily question to GitHub whether a
 	// newer release exists (internal/update); "Check now" still works.
 	NoUpdateCheck bool `json:"noUpdateCheck,omitempty"`
-	// FirstName and LastName are added separately to the speech model's
+	// FirstName and LastName are spelled right in
 	// transcripts, used in summaries to spot mentions and label the user's
 	// turns, and shown in the Home welcome greeting. YourName is the legacy
 	// combined field kept for automatic migration from older config files.
