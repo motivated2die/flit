@@ -82,9 +82,9 @@ func TestFormatPlain(t *testing.T) {
 		[]Segment{seg(Me, 0, 0, 3, "Hallo zusammen,"), seg(Me, 0, 3.5, 6, "lasst uns anfangen.")},
 		[]Segment{seg(Them, 1, 6.5, 30, "Gerne."), seg(Them, 2, 31, 40, "Kurze Frage."), seg(Them, 0, 70, 71, " ")},
 	)
-	h := Header{Title: "Teams meeting", Start: time.Date(2026, 11, 20, 14, 2, 0, 0, time.Local), End: time.Date(2026, 11, 20, 14, 47, 0, 0, time.Local), Language: "German"}
+	h := Header{Title: "Teams meeting", Start: time.Date(2026, 11, 20, 14, 2, 0, 0, time.Local), End: time.Date(2026, 11, 20, 14, 47, 0, 0, time.Local)}
 	got := Format(h, segs, Names{Speakers: map[int]string{2: "Anna"}}, Plain)
-	want := "Teams meeting · 2026-11-20 14:02–14:47 · German\n\n" +
+	want := "Teams meeting · 2026-11-20 14:02–14:47\n\n" +
 		"[00:00] Me: Hallo zusammen, lasst uns anfangen.\n" +
 		"[00:06] Speaker 1: Gerne.\n" +
 		"[00:31] Anna: Kurze Frage.\n"

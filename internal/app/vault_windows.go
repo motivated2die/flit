@@ -22,7 +22,7 @@ const pageUnlock = "unlock"
 const (
 	welcomeStepName     = 0 // Step 1 of 3: Welcome to flit + Name + Import
 	welcomeStepRecovery = 1 // Step 2 of 3: Let's keep things safe[, FirstName] + Recovery key
-	welcomeStepSetup    = 2 // Step 3 of 3: Almost done + Language, AutoStart, Model downloads
+	welcomeStepSetup    = 2 // Step 3 of 3: Almost done + AutoStart, Model downloads
 	welcomeStepImport   = 3 // Import from encrypted archive sub-view
 
 	// welcomeMaxW keeps cards and content widths consistent across all onboarding
@@ -695,8 +695,6 @@ func (a *App) welcomeSetupStep() ui.Node {
 		ui.Para{Text: "Review your default settings below. Speech models are already downloading in the background — you can skip ahead and open flit anytime.", Muted: true, Center: true},
 		ui.Space(4),
 		ui.Card{Gap: 2, Items: []ui.Node{
-			ui.SettingRow{Label: "Meeting language", Detail: "Transcripts are best when this is set before the meeting", Control: a.languageControl("welcome:lang")},
-			ui.Divider{},
 			ui.Toggle{ID: "welcome:autostart", Label: "Start with Windows", Detail: "Recommended: flit can only notice meetings while it runs", On: install.AutoStartEnabled(), OnChange: func(on bool) {
 				_ = install.SetAutoStart(on)
 				a.invalidate()

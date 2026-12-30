@@ -55,8 +55,6 @@ type Meta struct {
 	ID       string    `json:"id"`
 	Provider string    `json:"provider,omitempty"` // detect.Provider ID; "" for a manual recording
 	Title    string    `json:"title,omitempty"`    // a meeting's name, shown to the user
-	Language string    `json:"language"`
-	Model    string    `json:"model,omitempty"`
 	Started  time.Time `json:"started"`
 	Ended    time.Time `json:"ended,omitempty"`
 	State    State     `json:"state"`

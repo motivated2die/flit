@@ -121,7 +121,7 @@ func keepWords(s Segment, drop []bool) []Segment {
 		if cur == nil {
 			cur = &Segment{Track: s.Track, Speaker: s.Speaker, Start: w.Start, Text: w.Text}
 		} else {
-			cur.Text += " " + w.Text
+			cur.Text = Join(cur.Text, w.Text)
 		}
 		cur.End = w.End
 		cur.Words = append(cur.Words, w)

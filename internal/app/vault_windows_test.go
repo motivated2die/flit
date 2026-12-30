@@ -71,7 +71,7 @@ func TestVaultUIPagesRender(t *testing.T) {
 	}
 
 	// Welcome Step 1 (Name + bottom Import footer), Step 2 (Recovery Key, unpersonalized & personalized),
-	// Step 3 (Language, AutoStart, ThemeSwitch, top buttons, Models — no GPU), Step Import.
+	// Step 3 (AutoStart, ThemeSwitch, top buttons, Models — no GPU), Step Import.
 	a.vaultState = vaultSetupNew
 	a.page = pageWelcome
 	a.welcomeStep = welcomeStepName
@@ -97,7 +97,7 @@ func TestVaultUIPagesRender(t *testing.T) {
 	}
 	assertHits("welcome-step0-name",
 		[]string{"welcome:skip", "welcome:next", "welcome:import"},
-		[]string{"nav:home", "nav:settings", "welcome:lang:English", "welcome:autostart"},
+		[]string{"nav:home", "nav:settings", "welcome:autostart"},
 	)
 
 	a.welcomeStep = welcomeStepRecovery
@@ -153,7 +153,7 @@ func TestVaultUIPagesRender(t *testing.T) {
 		}
 	}
 	assertHits("welcome-step2-setup",
-		[]string{"welcome:lang:English", "welcome:autostart", "theme:toggle", "welcome:back", "welcome:done"},
+		[]string{"welcome:autostart", "theme:toggle", "welcome:back", "welcome:done"},
 		[]string{"nav:home", "welcome:gpu:Off", "welcome:gpu:After", "welcome:gpu:Live & after"},
 	)
 	// Clicking theme:toggle in Step 3 flips LightTheme, then restore dark theme.
@@ -381,7 +381,6 @@ func TestEndToEndEncryptedLifecycleExportImportAndAudioDecode(t *testing.T) {
 	a.initVault()
 	a.setName("Alice", "Vance")
 	a.cfg.CalendarURL = "https://calendar.example/secret-feed.ics"
-	a.cfg.Vocabulary = []string{"ProjectHelios"}
 	a.ensurePendingVault()
 	recoveryCode := a.pendingVault.Code()
 	a.setupKeySaved = true
@@ -391,7 +390,6 @@ func TestEndToEndEncryptedLifecycleExportImportAndAudioDecode(t *testing.T) {
 	s, err := session.Create(dirA, session.Meta{
 		Provider: "teams",
 		Title:    "Project Helios Launch",
-		Language: "en",
 		Started:  time.Date(2026, 11, 28, 10, 30, 0, 0, time.Local),
 		Ended:    time.Date(2026, 11, 28, 11, 0, 0, 0, time.Local),
 		State:    session.Ready,
@@ -476,7 +474,6 @@ func TestEndToEndEncryptedLifecycleExportImportAndAudioDecode(t *testing.T) {
 		"Alice",
 		"Vance",
 		"secret-feed.ics",
-		"ProjectHelios",
 		"ftyp",
 	}
 	checkNoPlaintext := func(path string, raw []byte) {
@@ -626,10 +623,9 @@ func TestUpgradeMigrationFromUnencryptedApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := session.Create(dir, session.Meta{
-		Title:    "Legacy Unencrypted Call",
-		Language: "en",
-		Started:  time.Now().Add(-time.Hour),
-		State:    session.Ready,
+		Title:   "Legacy Unencrypted Call",
+		Started: time.Now().Add(-time.Hour),
+		State:   session.Ready,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -720,7 +716,7 @@ func TestRecoveryKeyRotationAndCancelSafety(t *testing.T) {
 		}
 	}()
 
-	s, err := session.Create(dir, session.Meta{Title: "Rotation Test", Language: "en", State: session.Ready})
+	s, err := session.Create(dir, session.Meta{Title: "Rotation Test", State: session.Ready})
 	if err != nil {
 		t.Fatal(err)
 	}

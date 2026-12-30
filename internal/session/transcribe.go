@@ -21,9 +21,6 @@ import (
 // aren't worth diarizing and can't reliably separate multiple speakers.
 const minMicDiarizeSpeech = 10 * time.Second
 
-// Languages names the meeting languages for transcript headers.
-var Languages = map[string]string{"de": "German", "en": "English"}
-
 // Result is transcript.json.
 type Result struct {
 	Segments []transcript.Segment `json:"segments"`
@@ -36,9 +33,6 @@ type Result struct {
 // way; on failure it is Failed with the error and one more retry counted.
 func (s *Session) Transcribe(ctx context.Context, e pipeline.Engine, opt pipeline.Options, title string, progress func(float64)) (err error) {
 	s.Meta.State, s.Meta.Progress, s.Meta.Error = Transcribing, 0, ""
-	if opt.Language == "" {
-		opt.Language = s.Meta.Language
-	}
 	_ = s.Save()
 	defer func() {
 		switch {
@@ -79,7 +73,7 @@ func (s *Session) Transcribe(ctx context.Context, e pipeline.Engine, opt pipelin
 	// Whatever was transcribed during the meeting (or before a stop) is
 	// kept; the rest is transcribed now, chunk by chunk, read from the
 	// files, saving the state after each chunk.
-	live := s.loadLive(opt.Language)
+	live := s.loadLive()
 	for i, t := range tracks {
 		file := s.TrackFile(t.side)
 		if file == "" {
@@ -95,7 +89,7 @@ func (s *Session) Transcribe(ctx context.Context, e pipeline.Engine, opt pipelin
 		if err != nil {
 			return err
 		}
-		results[i] = p.Segments
+		results[i] = transcript.FixNames(p.Segments, opt.Names)
 	}
 	// Remove remote loudspeaker bleed from the mic track before evaluating
 	// mic diarization, so echo never triggers multi-speaker mode on "Me".
@@ -513,7 +507,7 @@ func (s *Session) Header(title string) transcript.Header {
 	if title == "" {
 		title = s.Meta.Title
 	}
-	return transcript.Header{Title: strings.TrimSpace(title), Start: s.Meta.Started, End: s.Meta.Ended, Language: Languages[s.Meta.Language]}
+	return transcript.Header{Title: strings.TrimSpace(title), Start: s.Meta.Started, End: s.Meta.Ended}
 }
 
 // Transcript reads the formatted transcript (markdown or plain).

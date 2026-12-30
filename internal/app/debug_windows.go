@@ -265,11 +265,7 @@ func (a *App) shownModel(d *debugState) (models.Model, bool) {
 	if d.engine.ASR.ID != "" {
 		return d.engine.ASR, true
 	}
-	m, ok := models.ByID(a.cfg.Model)
-	if a.cfg.Model == "" || !ok {
-		m, ok = models.Default(models.RoleASR, a.cfg.Language)
-	}
-	return m, ok
+	return models.Default(models.RoleASR)
 }
 
 // dominantLoad formats whichever processing unit is busier right now: the
@@ -287,7 +283,7 @@ func (a *App) activeDiarModel(d *debugState) (models.Model, bool) {
 	if d.engine.Diar.ID != "" {
 		return d.engine.Diar, true
 	}
-	return models.Default(models.RoleDiarize, "")
+	return models.Default(models.RoleDiarize)
 }
 
 // activeSpeechModel returns the name of the model currently running for
@@ -371,7 +367,7 @@ func (a *App) debugPage() ui.Node {
 		}
 		engine = append(engine, ui.SettingRow{Label: m.Name, Detail: state, Control: value(fmt.Sprintf("%d MB on disk", m.Size/1_000_000))})
 	} else {
-		engine = append(engine, ui.SettingRow{Label: "No speech model for this language"})
+		engine = append(engine, ui.SettingRow{Label: "No speech model"})
 	}
 	if d.loaded {
 		mem := "unavailable"
@@ -420,7 +416,7 @@ func (a *App) debugPage() ui.Node {
 		}
 	}
 	if !d.loaded && a.cfg.Speakers {
-		if diar, ok := models.Default(models.RoleDiarize, ""); ok {
+		if diar, ok := models.Default(models.RoleDiarize); ok {
 			engine = append(engine, ui.Divider{}, ui.SettingRow{Label: "Speakers", Detail: "Not loaded; loads when telling speakers apart", Control: value(diar.Name)})
 		}
 	}

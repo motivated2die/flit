@@ -556,7 +556,7 @@ func (a *App) wordCount(s *session.Session) int {
 	if n, ok := a.wordCounts[s.Meta.ID]; ok {
 		return n
 	}
-	n := len(strings.Fields(a.preview(s)))
+	n := countWordsIn(a.preview(s))
 	if a.wordCounts == nil {
 		a.wordCounts = map[string]int{}
 	}

@@ -20,10 +20,8 @@ const LiveFile = "live.json"
 
 // liveState is live.json.
 type liveState struct {
-	Language string               `json:"language"`
-	Model    string               `json:"model,omitempty"`
-	Me       pipeline.Progressive `json:"me"`
-	Them     pipeline.Progressive `json:"them"`
+	Me   pipeline.Progressive `json:"me"`
+	Them pipeline.Progressive `json:"them"`
 }
 
 func (l *liveState) track(t transcript.Track) *pipeline.Progressive {
@@ -33,16 +31,15 @@ func (l *liveState) track(t transcript.Track) *pipeline.Progressive {
 	return &l.Them
 }
 
-// loadLive reads live.json if it was made for the same language and model
-// (otherwise its text would be the wrong one); else an empty state.
-func (s *Session) loadLive(language string) *liveState {
-	fresh := &liveState{Language: language, Model: s.Meta.Model, Me: pipeline.Progressive{Track: transcript.Me}, Them: pipeline.Progressive{Track: transcript.Them}}
+// loadLive reads live.json, or starts an empty state.
+func (s *Session) loadLive() *liveState {
+	fresh := &liveState{Me: pipeline.Progressive{Track: transcript.Me}, Them: pipeline.Progressive{Track: transcript.Them}}
 	b, err := vault.ReadFile(s.Path(LiveFile))
 	if err != nil {
 		return fresh
 	}
 	var l liveState
-	if json.Unmarshal(b, &l) != nil || l.Language != language || l.Model != s.Meta.Model {
+	if json.Unmarshal(b, &l) != nil {
 		return fresh
 	}
 	l.Me.Track, l.Them.Track = transcript.Me, transcript.Them
@@ -93,10 +90,7 @@ func (s *Session) LiveProgress() time.Duration {
 // limited so the meeting isn't slowed down; the final Transcribe goes on
 // from where it stopped.
 func (s *Session) TranscribeLive(ctx context.Context, e pipeline.Engine, opt pipeline.Options) (int, error) {
-	if opt.Language == "" {
-		opt.Language = s.Meta.Language
-	}
-	l := s.loadLive(opt.Language)
+	l := s.loadLive()
 	total := 0
 	for _, t := range []struct {
 		side  string

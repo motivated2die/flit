@@ -57,7 +57,6 @@ func TestEncryptedSessionLifecycleZeroPlaintextAndFailClosed(t *testing.T) {
 	s, err := Create(dir, Meta{
 		Provider: "teams",
 		Title:    "Confidential Board Review",
-		Language: "en",
 		Started:  time.Date(2026, 11, 28, 15, 0, 0, 0, time.Local),
 		Meeting:  &MeetingInfo{Title: "Confidential Board Review", Link: "https://teams.example/secret-join"},
 	})
@@ -153,7 +152,7 @@ func TestEncryptedSessionLifecycleZeroPlaintextAndFailClosed(t *testing.T) {
 
 	// Crash recovery of an encrypted .aac recording also works.
 	if m4a.Available() {
-		s2, err := Create(dir, Meta{Language: "en", Started: time.Now(), State: Recording})
+		s2, err := Create(dir, Meta{Started: time.Now(), State: Recording})
 		if err != nil {
 			t.Fatal(err)
 		}

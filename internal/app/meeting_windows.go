@@ -163,7 +163,7 @@ func (a *App) beginRecording(c *detect.Candidate, onStarted func()) {
 	a.clearJoinPrompt()
 	a.lastReady = nil
 	a.yieldSummary()
-	meta := session.Meta{Language: a.cfg.Language, Model: a.cfg.Model}
+	meta := session.Meta{}
 	them := capture.Source{Kind: capture.Loopback, DeviceID: a.cfg.OutputID, DeviceName: a.cfg.OutputName}
 	windowTitle := ""
 	if c != nil {

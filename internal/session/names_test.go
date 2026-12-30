@@ -16,7 +16,7 @@ import (
 // changed through what Names returns.
 func TestNamesKept(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Create(dir, Meta{Language: "en", Started: time.Now(), State: Ready})
+	s, err := Create(dir, Meta{Started: time.Now(), State: Ready})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestNamesNotKeptWhileLocked(t *testing.T) {
 	}
 	defer v.Close()
 	unreg := vault.RegisterDir(dir, v)
-	s, err := Create(dir, Meta{Language: "en", Started: time.Now(), State: Ready})
+	s, err := Create(dir, Meta{Started: time.Now(), State: Ready})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestMetaKept(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Now()
 	for i := 0; i < 3; i++ {
-		if _, err := Create(dir, Meta{Language: "en", Started: at.Add(time.Duration(i) * time.Hour), State: Ready, Devices: []DeviceUse{{}}}); err != nil {
+		if _, err := Create(dir, Meta{Started: at.Add(time.Duration(i) * time.Hour), State: Ready, Devices: []DeviceUse{{}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,7 +172,7 @@ func TestMetaKept(t *testing.T) {
 // once the file is let go of, and PurgeDiscarded clears what is left.
 func TestRemoveDirHeldOpen(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Create(dir, Meta{Language: "en", Started: time.Now(), State: Ready})
+	s, err := Create(dir, Meta{Started: time.Now(), State: Ready})
 	if err != nil {
 		t.Fatal(err)
 	}

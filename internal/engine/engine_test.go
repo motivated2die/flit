@@ -76,7 +76,7 @@ func (fakeBackend) Transcribe(pcm []float32, opt pipeline.Options) ([]pipeline.S
 	for _, v := range pcm {
 		sum += v
 	}
-	return []pipeline.Segment{{T0: 0, T1: int64(len(pcm)) / 16, Text: strings.Repeat("x", int(sum)) + " " + strings.Join(opt.Vocabulary, ",")}}, nil
+	return []pipeline.Segment{{T0: 0, T1: int64(len(pcm)) / 16, Text: strings.Repeat("x", int(sum)) + " " + opt.Language}}, nil
 }
 
 func fakeCommand() *exec.Cmd {
@@ -99,7 +99,7 @@ func newSupervisor(t *testing.T) *Supervisor {
 
 func TestServeRoundTrip(t *testing.T) {
 	var in, out bytes.Buffer
-	writeFrame(&in, Request{ID: 7, Op: OpTranscribe, Options: &pipeline.Options{Vocabulary: []string{"flit"}}, Payload: 12}, pcmBytes([]float32{1, 1, 1}))
+	writeFrame(&in, Request{ID: 7, Op: OpTranscribe, Options: &pipeline.Options{Language: "flit"}, Payload: 12}, pcmBytes([]float32{1, 1, 1}))
 	writeFrame(&in, Request{ID: 8, Op: "nope"}, nil)
 	if err := Serve(&in, &out, fakeBackend{}); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestSupervisorStartsLoadsAndTranscribes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if segs[0].Text != "xxx " {
+	if segs[0].Text != "xxx de" {
 		t.Fatalf("segments %+v", segs)
 	}
 	if s.Info().Version != "fake" || !s.Running() {
@@ -247,7 +247,7 @@ func TestSupervisorGPUFallbackOnLoad(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected CPU fallback, got %v", err)
 			}
-			if len(segs) != 1 || segs[0].Text != "xx " {
+			if len(segs) != 1 || segs[0].Text != "xx de" {
 				t.Fatalf("segments %+v", segs)
 			}
 			info := s.Info()

@@ -108,3 +108,22 @@ func TestLongSilenceIsNotTranscribed(t *testing.T) {
 		t.Errorf("second stretch starts at %.2f s", s)
 	}
 }
+
+// cutEngine breaks off on audio longer than limit samples.
+type cutEngine struct {
+	fakeEngine
+	limit int
+}
+
+func (c *cutEngine) Transcribe(_ context.Context, pcm []float32, _ Options) ([]Segment, error) {
+	s := withWords("fine")
+	s.Cut = len(pcm) > c.limit
+	return []Segment{s}, nil
+}
+
+func TestBrokenOffRunIsRetriedInHalves(t *testing.T) {
+	segs, err := Track(context.Background(), &cutEngine{limit: 17 * Rate}, track(24, 0.1), transcript.Me, Options{}, nil)
+	if err != nil || len(segs) != 2 {
+		t.Fatalf("%v, %+v", err, segs)
+	}
+}

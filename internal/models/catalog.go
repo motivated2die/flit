@@ -51,50 +51,26 @@ func (m Model) Path(modelsDir string) string {
 	return filepath.Join(modelsDir, m.ID, m.File)
 }
 
-// Supports reports whether the model transcribes lang.
-func (m Model) Supports(lang string) bool {
-	for _, l := range m.Languages {
-		if l == lang {
-			return true
-		}
-	}
-	return false
-}
-
 // Catalog lists every model flit knows, in order of preference per role.
 var Catalog = []Model{
-	{
-		ID: "parakeet-ultra", Name: "Parakeet Ultra", Role: RoleASR,
-		Languages: european25,
-		Repo:      "handy-computer/parakeet-ultra-gguf", Revision: "39eeb55181f0d354fd934f06e92fd8d5037fed8e",
-		File: "parakeet-ultra-Q8_0.gguf", Size: 740363168,
-		SHA256:  "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
-		License: "CC-BY-4.0", Timestamps: true,
-	},
-	{
-		ID: "parakeet-tdt-0.6b-v3", Name: "Parakeet TDT 0.6B v3", Role: RoleASR,
-		Languages: european25,
-		Repo:      "handy-computer/parakeet-tdt-0.6b-v3-gguf", Revision: "85ac09ea12fc4b1112fa76810059364bc6adc9de",
-		File: "parakeet-tdt-0.6b-v3-Q8_0.gguf", Size: 739508576,
-		SHA256:  "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
-		License: "CC-BY-4.0", Timestamps: true,
-	},
-	// Measured against Parakeet Ultra in docs/research/models.md. They take no
-	// custom vocabulary.
-	{
-		ID: "cohere-transcribe-2.0", Name: "Cohere Transcribe 2", Role: RoleASR,
-		Languages: cohere14,
-		Repo:      "handy-computer/cohere-transcribe-2.0-gguf", Revision: "c5ee570b152bafdede71a08da15a10526d889209",
-		File: "cohere-transcribe-2.0-Q8_0.gguf", Size: 2352361856,
-		SHA256:  "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
-		License: "Apache-2.0", Timestamps: true,
-	},
+	// The app's one speech model: it hears the language itself
+	// (docs/decisions/0018-one-speech-model.md).
 	{
 		ID: "cohere-transcribe-2.0-nano", Name: "Cohere Transcribe 2 Nano", Role: RoleASR,
 		Languages: cohere14,
 		Repo:      "handy-computer/cohere-transcribe-2.0-nano-gguf", Revision: "e964315c3683c5c767418452ccce0819f455ac11",
 		File: "cohere-transcribe-2.0-nano-Q8_0.gguf", Size: 527797280,
 		SHA256:  "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+		License: "Apache-2.0", Timestamps: true,
+	},
+	// Its larger sibling, for comparisons (flit transcribe --model): more
+	// accurate, four times the size, too slow on a laptop's processor.
+	{
+		ID: "cohere-transcribe-2.0", Name: "Cohere Transcribe 2", Role: RoleASR,
+		Languages: cohere14,
+		Repo:      "handy-computer/cohere-transcribe-2.0-gguf", Revision: "c5ee570b152bafdede71a08da15a10526d889209",
+		File: "cohere-transcribe-2.0-Q8_0.gguf", Size: 2352361856,
+		SHA256:  "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
 		License: "Apache-2.0", Timestamps: true,
 	},
 	{
@@ -186,8 +162,6 @@ var Catalog = []Model{
 	},
 }
 
-var european25 = []string{"bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"}
-
 var cohere14 = []string{"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
 
 // ByID returns the model with that ID.
@@ -200,17 +174,12 @@ func ByID(id string) (Model, bool) {
 	return Model{}, false
 }
 
-// Default returns the preferred app model for a role and, for ASR, a
-// language.
-func Default(role Role, lang string) (Model, bool) {
+// Default returns the app's model for a role.
+func Default(role Role) (Model, bool) {
 	for _, m := range Catalog {
-		if m.TestOnly || m.Role != role {
-			continue
+		if !m.TestOnly && m.Role == role {
+			return m, true
 		}
-		if role == RoleASR && !m.Supports(lang) {
-			continue
-		}
-		return m, true
 	}
 	return Model{}, false
 }

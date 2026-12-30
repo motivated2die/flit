@@ -100,7 +100,7 @@ func perfApp(tb testing.TB, d perfData) *App {
 			paras = d.paras
 		}
 		at := start.Add(-time.Duration(i) * 26 * time.Hour)
-		m := session.Meta{Provider: "teams", Title: fmt.Sprintf("Weekly sync %d", i+1), Language: "en", Started: at, Ended: at.Add(time.Duration(paras) * 20 * time.Second), State: session.Ready, Speakers: 3}
+		m := session.Meta{Provider: "teams", Title: fmt.Sprintf("Weekly sync %d", i+1), Started: at, Ended: at.Add(time.Duration(paras) * 20 * time.Second), State: session.Ready, Speakers: 3}
 		s, err := session.Create(dir, m)
 		if err != nil {
 			tb.Fatal(err)

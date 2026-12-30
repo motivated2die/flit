@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/motivated2die/flit/internal/notes"
+	"github.com/motivated2die/flit/internal/transcript"
 )
 
 // Question is one of the user's @flit instructions: what to find out, and
@@ -131,6 +132,12 @@ func anchor(ts []Turn, note string, t time.Duration) int {
 func keyWords(s string) []string {
 	var out []string
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), notLetterOrDigit) {
+		if cs := transcript.Words(w); len(cs) > 1 { // Chinese, Japanese: pairs of characters
+			for i := range cs[1:] {
+				out = append(out, cs[i]+cs[i+1])
+			}
+			continue
+		}
 		if utf8.RuneCountInString(w) < 3 {
 			continue
 		}

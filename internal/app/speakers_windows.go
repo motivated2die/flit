@@ -47,7 +47,7 @@ func (a *App) savePeople() {
 }
 
 func (a *App) speakerModelID() string {
-	if m, ok := models.Default(models.RoleSpeakerID, ""); ok {
+	if m, ok := models.Default(models.RoleSpeakerID); ok {
 		return m.ID
 	}
 	return "3dspeaker-campplus-en"

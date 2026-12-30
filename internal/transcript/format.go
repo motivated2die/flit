@@ -9,10 +9,9 @@ import (
 
 // Header describes the session at the top of a formatted transcript.
 type Header struct {
-	Title    string // e.g. "Teams meeting"
-	Start    time.Time
-	End      time.Time
-	Language string // display name, e.g. "German"
+	Title string // e.g. "Teams meeting"
+	Start time.Time
+	End   time.Time
 }
 
 // Names labels speakers. Empty fields fall back to "Me", "Them",
@@ -257,7 +256,7 @@ func Paragraphs(segs []Segment, names Names, maxGap time.Duration) []Paragraph {
 		}
 		who := names.of(s)
 		if n := len(out); n > 0 && out[n-1].Speaker == who && s.Start-lastEnd < maxGap {
-			out[n-1].Text += " " + text
+			out[n-1].Text = Join(out[n-1].Text, text)
 			out[n-1].End = max(out[n-1].End, s.End)
 		} else {
 			out = append(out, Paragraph{Speaker: who, Track: s.Track, Start: s.Start, End: s.End, Text: text})
@@ -310,9 +309,6 @@ func headerLine(h Header) string {
 			when += "–" + h.End.Format("15:04")
 		}
 		parts = append(parts, when)
-	}
-	if h.Language != "" {
-		parts = append(parts, h.Language)
 	}
 	return strings.Join(parts, " · ")
 }

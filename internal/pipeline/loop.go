@@ -2,15 +2,19 @@ package pipeline
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/motivated2die/flit/internal/transcript"
 )
 
 // Speech models can fall into a loop on audio that holds little or no
 // speech and write one phrase until the audio ends ("you know, you know, …"
 // two thousand times; docs/research/models.md, "Loops in silence").
 // transcribePiece notices it, tries the audio again in two halves, which
-// start the model afresh, and as a last resort keeps the phrase once.
+// start the model afresh, and as a last resort keeps the phrase once. The
+// same goes for a run the model broke off (Segment.Cut).
 const (
 	loopPeriod  = 20 // longest repeated phrase looked for, in words
 	loopRepeats = 5  // at least this many times in a row ...
@@ -26,7 +30,7 @@ func transcribePiece(ctx context.Context, e Engine, pcm []float32, opt Options, 
 		return nil, err
 	}
 	once, looped := dropLoops(segs)
-	if !looped {
+	if !looped && !slices.ContainsFunc(segs, func(s Segment) bool { return s.Cut }) {
 		return segs, nil
 	}
 	if splits <= 0 || len(pcm) < 2*loopMinimum {
@@ -84,7 +88,7 @@ func dropLoops(segs []Segment) ([]Segment, bool) {
 				texts[i] = append(texts[i], strings.TrimSpace(w.Text))
 			}
 		} else {
-			texts[i] = strings.Fields(s.Text)
+			texts[i] = transcript.Words(s.Text)
 		}
 		for j, w := range texts[i] {
 			if w = bare(w); w != "" {
@@ -109,22 +113,23 @@ func dropLoops(segs []Segment) ([]Segment, bool) {
 	}
 	var out []Segment
 	for i, s := range segs {
-		var text []string
+		text, n := "", 0
 		var kept []Word
 		for j, w := range texts[i] {
 			if drop[ref{i, j}] {
 				continue
 			}
-			text = append(text, w)
+			text = transcript.Join(text, w)
+			n++
 			if len(s.Words) > 0 {
 				kept = append(kept, s.Words[j])
 			}
 		}
-		if len(text) == 0 {
+		if n == 0 {
 			continue
 		}
-		if len(text) < len(texts[i]) {
-			s.Text, s.Words = strings.Join(text, " "), kept
+		if n < len(texts[i]) {
+			s.Text, s.Words = text, kept
 			if len(kept) > 0 {
 				s.T0, s.T1 = kept[0].T0, kept[len(kept)-1].T1
 			}

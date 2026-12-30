@@ -28,7 +28,7 @@ import (
 )
 
 // Version is set by release builds (-ldflags -X).
-var Version = "0.1.1-dev"
+var Version = "0.4.0-dev"
 
 // Run dispatches on the first argument:
 //
@@ -389,8 +389,6 @@ func (a *App) menu() []ui.MenuItem {
 		ui.MenuItem{Label: "Copy last transcript as Markdown", Disabled: last == nil, OnClick: func() { a.copyTranscript(last, true) }},
 		ui.MenuItem{Label: "Open recordings folder", OnClick: func() { openFolder(session.Root(a.dataDir)) }},
 		ui.MenuItem{},
-		ui.MenuItem{Label: "Meeting language: German", Checked: a.cfg.Language == "de", OnClick: func() { a.setLanguage("de") }},
-		ui.MenuItem{Label: "Meeting language: English", Checked: a.cfg.Language == "en", OnClick: func() { a.setLanguage("en") }},
 		ui.MenuItem{Label: "Start with Windows", Checked: install.AutoStartEnabled(), OnClick: func() {
 			if err := install.SetAutoStart(!install.AutoStartEnabled()); err != nil {
 				logx.Printf("autostart: %v", err)
@@ -404,15 +402,6 @@ func (a *App) menu() []ui.MenuItem {
 
 // onTrayClick opens the main window.
 func (a *App) onTrayClick() { a.openWindow() }
-
-func (a *App) setLanguage(lang string) {
-	a.cfg.Language = lang
-	a.save()
-	if a.jobs != nil {
-		a.jobs.prepare() // fetch that language's model ahead
-	}
-	a.refresh()
-}
 
 // statusLine says what flit is doing, in a few words.
 func (a *App) statusLine() string {
@@ -488,8 +477,7 @@ func (a *App) refresh() {
 	if a.panel != nil {
 		a.panel.Refresh()
 	}
-	lang := map[string]string{"de": "German", "en": "English"}[a.cfg.Language]
-	a.tray.SetTooltip("flit · " + a.statusLine() + " · " + lang)
+	a.tray.SetTooltip("flit · " + a.statusLine())
 }
 
 func (a *App) copyTranscript(s *session.Session, markdown bool) {

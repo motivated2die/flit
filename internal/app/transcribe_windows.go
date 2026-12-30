@@ -34,13 +34,13 @@ import (
 //	flit transcribe [flags] --me mic.wav --them meeting.wav
 func runTranscribe(args []string) int {
 	fs := flag.NewFlagSet("transcribe", flag.ContinueOnError)
-	lang := fs.String("lang", "", "meeting language (de, en); default from config")
-	modelID := fs.String("model", "", "ASR model id (default: the language's default)")
+	lang := fs.String("lang", "", "language hint for the model, as an ISO code (default: none, as in the app)")
+	modelID := fs.String("model", "", "ASR model id (default: the app's)")
 	diarID := fs.String("diar-model", "", "with --speakers: diarization model id (default: the app's)")
 	modelsDir := fs.String("models", "", "models folder (default: <data>\\models)")
 	me := fs.String("me", "", "microphone track")
 	them := fs.String("them", "", "meeting track")
-	vocab := fs.String("vocab", "", "comma-separated custom terms")
+	names := fs.String("names", "", "comma-separated names to spell right")
 	md := fs.Bool("markdown", false, "Markdown output")
 	cpu := fs.Bool("cpu", true, "CPU only")
 	threads := fs.Int("threads", 0, "engine threads (0: default)")
@@ -68,9 +68,6 @@ func runTranscribe(args []string) int {
 				*me = p
 			}
 		}
-		if *lang == "" {
-			*lang = m.Language
-		}
 	}
 	if *me == "" && *them == "" && fs.NArg() == 1 {
 		*them = fs.Arg(0)
@@ -81,10 +78,6 @@ func runTranscribe(args []string) int {
 		return 2
 	}
 	dataDir := config.Dir()
-	cfg, _ := config.Load(dataDir)
-	if *lang == "" {
-		*lang = cfg.Language
-	}
 	if *modelsDir == "" {
 		*modelsDir = filepath.Join(dataDir, "models")
 	}
@@ -93,15 +86,15 @@ func runTranscribe(args []string) int {
 
 	asr, ok := models.ByID(*modelID)
 	if *modelID == "" {
-		asr, ok = models.Default(models.RoleASR, *lang)
+		asr, ok = models.Default(models.RoleASR)
 	}
 	if !ok {
-		fmt.Fprintf(os.Stderr, "no model %q for %q\n", *modelID, *lang)
+		fmt.Fprintf(os.Stderr, "no model %q\n", *modelID)
 		return 2
 	}
-	vad, _ := models.Default(models.RoleVAD, "")
+	vad, _ := models.Default(models.RoleVAD)
 	need := []models.Model{asr, vad}
-	diar, _ := models.Default(models.RoleDiarize, "")
+	diar, _ := models.Default(models.RoleDiarize)
 	if *diarID != "" {
 		if diar, ok = models.ByID(*diarID); !ok || diar.Role != models.RoleDiarize {
 			fmt.Fprintf(os.Stderr, "no diarization model %q\n", *diarID)
@@ -145,9 +138,6 @@ func runTranscribe(args []string) int {
 	defer sup.Close()
 
 	opt := pipeline.Options{Language: *lang}
-	if *vocab != "" {
-		opt.Vocabulary = strings.Split(*vocab, ",")
-	}
 	var tracks [][]transcript.Segment
 	var meSegs, themSegs []transcript.Segment
 	var mePCM, themPCM []float32
@@ -277,6 +267,8 @@ func runTranscribe(args []string) int {
 			return 1
 		}
 	}
+	known := strings.Split(*names, ",")
+	meSegs, themSegs = transcript.FixNames(meSegs, known), transcript.FixNames(themSegs, known)
 	tracks = append(tracks, meSegs, themSegs)
 	if ref != nil {
 		printScores(*ref, meSegs, themSegs)

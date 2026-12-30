@@ -606,20 +606,6 @@ func sessionWhen(s *session.Session) string {
 
 // --- settings -----------------------------------------------------------
 
-var languages = []struct{ code, name string }{{"de", "German"}, {"en", "English"}}
-
-func (a *App) languageControl(id string) ui.Node {
-	sel := 0
-	var names []string
-	for i, l := range languages {
-		names = append(names, l.name)
-		if l.code == a.cfg.Language {
-			sel = i
-		}
-	}
-	return ui.Segmented{ID: id, Options: names, Selected: sel, OnSelect: func(i int) { a.setLanguage(languages[i].code) }}
-}
-
 var uiScales = []struct {
 	pct   int
 	label string
@@ -747,8 +733,6 @@ func (a *App) settingsPage() ui.Node {
 		ui.Caption("Transcription"),
 		ui.Card{Gap: 2, Items: func() []ui.Node {
 			items := []ui.Node{
-				ui.SettingRow{Label: "Meeting language", Detail: "Transcripts are best when this is set before the meeting", Control: a.languageControl("set:lang")},
-				ui.Divider{},
 				ui.Group(a.liveSettings()),
 				ui.Divider{},
 				ui.Group(a.finalSettings()),

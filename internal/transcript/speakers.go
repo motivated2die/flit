@@ -196,10 +196,7 @@ func AssignSpeakers(segs []Segment, turns []Turn) []Segment {
 			part := Segment{Track: s.Track, Speaker: units[i].spk, Start: s.Words[units[i].word].Start}
 			for k := i; k < j; k++ {
 				w := s.Words[units[k].word]
-				if part.Text != "" {
-					part.Text += " "
-				}
-				part.Text += w.Text
+				part.Text = Join(part.Text, w.Text)
 				part.End = w.End
 				part.Words = append(part.Words, w)
 			}
@@ -294,7 +291,7 @@ func Speakers(segs []Segment) []SpeakerSummary {
 			byKey[k] = sum
 		}
 		sum.Talk += s.End - s.Start
-		sum.Words += len(strings.Fields(s.Text))
+		sum.Words += len(Words(s.Text))
 		if s.End-s.Start > longest[k].End-longest[k].Start {
 			longest[k] = s
 		}
@@ -317,11 +314,15 @@ func Speakers(segs []Segment) []SpeakerSummary {
 }
 
 func quote(text string, words int) string {
-	w := strings.Fields(text)
+	w := Words(text)
 	if len(w) <= words {
-		return strings.Join(w, " ")
+		return strings.Join(strings.Fields(text), " ")
 	}
-	return strings.Join(w[:words], " ") + " …"
+	var out string
+	for _, s := range w[:words] {
+		out = Join(out, s)
+	}
+	return out + " …"
 }
 
 // Clip is a stretch of the timeline to listen to.

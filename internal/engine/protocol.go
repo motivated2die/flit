@@ -68,7 +68,6 @@ type Response struct {
 type Info struct {
 	Version        string   `json:"version"`
 	Languages      []string `json:"languages,omitempty"`
-	Vocabulary     bool     `json:"vocabulary"`
 	MaxAudioMS     int64    `json:"maxAudioMs,omitempty"`
 	Backend        string   `json:"backend,omitempty"`        // "vulkan", "cpu", ...
 	DeviceName     string   `json:"deviceName,omitempty"`     // "Vulkan0", "CPU"

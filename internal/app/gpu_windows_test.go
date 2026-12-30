@@ -39,7 +39,7 @@ func TestWelcomeGPURecommendationAndDownloadCard(t *testing.T) {
 	}
 
 	// Welcome Step 3 omits the GPU picker to keep setup simple, hides the
-	// sidebar, shows language selection, and still includes Vulkan in neededModels.
+	// sidebar, and still includes Vulkan in neededModels.
 	a.page = pageWelcome
 	a.welcomeStep = welcomeStepSetup
 	f := a.frame()
@@ -54,9 +54,6 @@ func TestWelcomeGPURecommendationAndDownloadCard(t *testing.T) {
 		if _, ok := c.HitByID(id); ok {
 			t.Errorf("%s should not appear in Welcome setup", id)
 		}
-	}
-	if _, ok := c.HitByID("welcome:lang:English"); !ok {
-		t.Error("welcome:lang:English segment missing on Welcome Step 3")
 	}
 	var hasVK bool
 	for _, m := range a.neededModels() {
@@ -142,7 +139,7 @@ func TestTranscriptionProgressAndGPUMeters(t *testing.T) {
 	a.progress = 0.55
 
 	// Simulate an active speech engine worker running on Vulkan.
-	m, _ := models.Default(models.RoleASR, "de")
+	m, _ := models.Default(models.RoleASR)
 	a.dbg = debugState{
 		at:     time.Now(),
 		loaded: true,

@@ -235,7 +235,7 @@ func (a *App) runSummary(ctx context.Context, s *session.Session, m models.Model
 	if a.cfg.SummaryCPU {
 		o.Device = llm.CPU
 	}
-	in := summary.Input{Title: s.Meta.Title, Segments: segs, Names: a.sessionNames(s), Notes: doc, Instruction: instruction, Language: s.Meta.Language}
+	in := summary.Input{Title: s.Meta.Title, Segments: segs, Names: a.sessionNames(s), Notes: doc, Instruction: instruction}
 	if parts := a.cfg.NameParts(); len(parts) > 0 {
 		in.Me, in.MeNames = a.cfg.MeName(), parts
 	}
@@ -484,16 +484,10 @@ func (a *App) copySummary(id string, markdown bool, key string) {
 	time.AfterFunc(copiedFor, func() { a.tray.Post(a.invalidate) })
 }
 
-// vocabulary is the speech model's custom terms: the user's own, their
-// first and last name separately, and (when voice recognition is opted in)
-// the names of known people.
-func (a *App) vocabulary() []string {
-	v := append([]string(nil), a.cfg.Vocabulary...)
-	for _, w := range a.cfg.NameParts() {
-		if !slices.Contains(v, w) {
-			v = append(v, w)
-		}
-	}
+// knownNames are the names spelt right in transcripts: the user's own and
+// (when voice recognition is opted in) those of known people.
+func (a *App) knownNames() []string {
+	v := a.cfg.NameParts()
 	if a.cfg.SpeakerVoices {
 		for _, p := range a.peopleLib().People {
 			name := strings.TrimSpace(p.Name)
@@ -532,7 +526,7 @@ func (a *App) summarySettings() []ui.Node {
 		detail += "; downloads when you first ask for a summary"
 	}
 	return []ui.Node{
-		ui.SettingRow{Label: "Your name", Detail: "Added separately to transcription vocabulary and summaries",
+		ui.SettingRow{Label: "Your name", Detail: "Spelled right in transcripts, and used in summaries",
 			Control: a.nameFields("set:name")},
 		ui.Divider{},
 		ui.SettingRow{Label: "Summary model", Detail: detail},

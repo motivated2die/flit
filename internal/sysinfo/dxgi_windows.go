@@ -28,8 +28,9 @@ type GPUInfo struct {
 	Reason    string // why Ready is false ("" when Ready)
 }
 
-// Minimum memory for Vulkan speech transcription (Parakeet Ultra Q8_0 is
-// ~706 MiB plus ~300–500 MiB compute scratch; Sortformer adds ~139 MiB).
+// Minimum memory for Vulkan speech transcription (the speech
+// model is ~500 MiB plus compute scratch, the speaker model ~100 MiB; the
+// limits were set for a larger speech model).
 const (
 	minDedicatedVRAM = 1536 << 20 // 1.5 GiB discrete VRAM
 	minSharedGPU     = 2 << 30    // 2 GiB usable GPU memory on shared/integrated
