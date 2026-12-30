@@ -14,7 +14,7 @@ flit makes outgoing HTTPS requests only, and opens no port others could connect 
 
 | Where | When | What is sent |
 |---|---|---|
-| Hugging Face (`huggingface.co` and its download hosts) | Downloading a speech, voice-detection or speaker model: at setup, or when you change the language or model | An ordinary file download of a pinned model file. Nothing about you or your meetings |
+| Hugging Face (`huggingface.co` and its download hosts) | Downloading a speech, voice-detection or speaker model: at setup, or when a new flit version uses another one | An ordinary file download of a pinned model file. Nothing about you or your meetings |
 | GitHub (`api.github.com`, `github.com` and its download hosts) | Checking for updates, shortly after start and twice a day (Settings → App → *Check for updates*, can be turned off), downloading an update you chose, or downloading the optional voice recognition runtime and model if you opt in | The request for the latest release or pinned release asset, with the header `User-Agent: flit/<version>` |
 | The address of your calendar link | Only if you add one (Settings → Calendar), to read your upcoming meetings: every half hour, and when you press Refresh or Test | An ordinary request for the calendar feed |
 

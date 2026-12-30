@@ -9,7 +9,7 @@ This app is for one person's workflow: be in a meeting, get an accurate, well-fo
 ## Principles
 
 1. **Small and quiet.** One tray app, a few MB of code plus the model, near-zero CPU while idle, starts with Windows. The heavy model is only in memory while transcribing.
-2. **Accuracy first, latency second.** Transcribe long, pause-aligned chunks offline (not live streaming), with the language set ahead and a personal vocabulary. A transcript ready a minute after the meeting is fine; a wrong one isn't. See [research/long-form-chunking.md](research/long-form-chunking.md).
+2. **Accuracy first, latency second.** Transcribe long, pause-aligned chunks offline (not live streaming), with the names the user gave spelled right. A transcript ready a minute after the meeting is fine; a wrong one isn't. See [research/long-form-chunking.md](research/long-form-chunking.md).
 3. **Separate tracks, honest labels.** The mic is "Me", the meeting is "Them". Where a model can tell remote speakers apart, "Them" is split further; where it can't, it stays "Them" rather than guessing.
 4. **Out of the way.** UI appears only when it has something to say and leaves again. No main window.
 5. **Local only.** Audio, transcripts and models stay on the PC. Network only for downloading models and updates.
@@ -21,10 +21,10 @@ This app is for one person's workflow: be in a meeting, get an accurate, well-fo
 - Tray app with autostart at sign-in, single instance, self-install and self-update (Resound's machinery).
 - **Meeting detection**: notice when a known meeting app (Teams, Zoom, Webex, Slack huddles, Discord, Google Meet in a browser) starts using the microphone, and offer to transcribe it in a small popover. Notice when it ends.
 - **Recording** of two tracks: microphone ("Me") and meeting audio ("Them"), time-aligned.
-- **Transcription** with a Parakeet-class model via transcribe.cpp, German and English, language chosen ahead (per default or per meeting).
+- **Transcription** with one speech model via transcribe.cpp that hears the language itself ([ADR 0018](decisions/0018-one-speech-model.md)).
 - **Formatting**: speaker-labelled blocks with timestamps, copied to the clipboard as plain text or Markdown.
-- **UI**: a notch at the top centre of the main screen (recording, live indicator, progress), short-lived popovers (meeting detected, transcript ready), a dynamic tray icon (idle, recording, transcribing with progress, ready, error), and a small settings panel (language, devices, model, vocabulary, autostart).
-- **Settings**: transcription language, microphone, model, custom vocabulary, autostart, keep or delete recordings.
+- **UI**: a notch at the top centre of the main screen (recording, live indicator, progress), short-lived popovers (meeting detected, transcript ready), a dynamic tray icon (idle, recording, transcribing with progress, ready, error), and a small settings panel (devices, autostart).
+- **Settings**: microphone, autostart, keep or delete recordings.
 
 ### Should have
 

@@ -44,7 +44,7 @@ Status: **partly built** (2026-11-21). The engine path is real and measured end 
 | `internal/sysinfo` | memory (`K32GetProcessMemoryInfo`), CPU (`GetProcessTimes`), per-core thread meter (`NtQuerySystemInformation`), multi-PID GPU engine utilization (`pdh.dll`), and DXGI + `vulkan-1.dll` hardware readiness detection | built |
 | `internal/download` | resumable, size- and SHA-256-checked downloads | built |
 | `internal/update` | the latest full release on GitHub, version comparison, the exe's download checked against `SHA256SUMS.txt`, hosts held to GitHub; the app side (`internal/app/update_windows.go`) checks twice a day and offers it as an *Update available* pill at the bottom of the sidebar ([ADR 0010](../decisions/0010-updates-from-github-releases.md)) | built; releases from `.github/workflows/release.yml` ([RELEASING.md](../RELEASING.md)) |
-| `internal/models` | pinned model catalog (Parakeet Ultra/v3, Silero, Nemotron 3 Diarization, Sortformer for comparisons, the summary candidates Qwen3.5 2B/4B, Gemma 4 E2B/E4B, Granite 4.0 H Micro, test models) | built |
+| `internal/models` | pinned model catalog (Cohere Transcribe 2 Nano (the app's) and 2B (for comparisons), Silero, Nemotron 3 Diarization, Sortformer for comparisons, the summary candidates Qwen3.5 2B/4B, Gemma 4 E2B/E4B, Granite 4.0 H Micro, test models) | built |
 | `internal/engine/native` | CPU engine DLLs embedded in the exe and unpacked to `%LOCALAPPDATA%\flit\engine\<version>` with an ABI contract check; optional `ggml-vulkan.dll` downloaded on demand from the pinned release bundle ([ADR 0014](../decisions/0014-gpu-assisted-transcription.md)) | built |
 | `internal/engine/tcpp` | transcribe.dll binding without cgo: ASR runs with word times, VAD, diarization (Nemotron 3, Sortformer), vocabulary, abort, logging, resolved compute device info; struct sizes checked against the DLL | built, tested on the real DLL |
 | `internal/engine` | worker protocol (framed JSON + PCM over pipes), worker loop, supervisor (start on demand, crash retry, automatic GPU → CPU fallback on load/backend/OOM failure, idle exit, cancel, optional hard CPU cap and low priority through a job object); diarization requests (model loaded on first use, Vulkan or CPU) | built |
@@ -58,7 +58,7 @@ Status: **partly built** (2026-11-21). The engine path is real and measured end 
 | `internal/playback` | playing a recording at 48 kHz stereo through waveOut: both tracks mixed (stereo meeting + centered mic) or one alone, from any point or a list of stretches, pause/resume, legacy 16 kHz WAV upsampling, the position on the timeline | built, live-tested |
 | `internal/eval` | test meetings (`meeting.json`, RTTM), WER, DER, word attribution | built |
 
-Not built yet: text input in the window (vocabulary, microphone choice), a settings panel, following a changed default device without it disappearing.
+Not built yet: microphone choice in the window, a settings panel, following a changed default device without it disappearing.
 
 Proposed, not built: a notes editor on each recording and summaries on request by a local LLM in an on-demand `llama-server` process ([summaries.md](summaries.md)), speaker names from the call app's window ([speaker-names.md](speaker-names.md)).
 
@@ -83,8 +83,8 @@ Proposed, not built: a notes editor on each recording and summaries on request b
 |---|---|
 | `config.json` | non-secret app settings (and legacy plaintext fallback before vault setup) |
 | `vault.json`, `vault.json.bak` | envelope-wrapped 256-bit Vault Master Key (Windows DPAPI slot + `FLIT-` recovery slot) |
-| `secrets.json` | encrypted `CalendarURL`, user's name, and custom vocabulary |
-| `sessions\<date>_<time>_<provider>\meta.json` | encrypted provider, window title, start/end, language, state, chunk progress |
+| `secrets.json` | encrypted `CalendarURL`, and the user's name |
+| `sessions\<date>_<time>_<provider>\meta.json` | encrypted provider, window title, start/end, state, chunk progress |
 | `sessions\…\me.m4a`, `them.m4a` | encrypted 48 kHz mono mic (64 kbps) and 48 kHz stereo meeting (96 kbps) AAC tracks (~70 MiB/hr; legacy `.wav` also supported; deleted after transcription unless kept) |
 | `sessions\…\transcript.json` | encrypted segments: track, speaker, t0/t1, text, words |
 | `sessions\…\speakers.json` | encrypted names and optional known-person links the user gave the speakers (`me`, `them`, `meSpeakers`, `speakers`, and `meta` by slot); `.txt`/`.md` are rewritten with them |
@@ -102,14 +102,14 @@ Proposed, not built: a notes editor on each recording and summaries on request b
 | **Notch** (top centre of the main screen) | collapsed (after 3 s untouched): a click-through capsule with colour cues; expanded after a 1 s hover or on events: provider, elapsed time, level, Stop; after the meeting: progress, then "Ready · Copy / Close" until handled ([design.md](../design.md#the-notch-while-recording-and-after)) | layered D2D window, non-activating; `WS_EX_TRANSPARENT` while collapsed |
 | **Detection popover** (below the notch) | "Teams meeting detected · Transcribe / Not now", auto-hides after ~30 s | same, clickable |
 | **Tray icon** | idle, meeting detected, recording, transcribing with a progress ring, ready, error; light/dark taskbar | icons rendered at runtime (`CreateIconIndirect`) |
-| **Tray menu / panel** | recent sessions (copy, open folder, retranscribe), settings: language, mic, model and downloads, vocabulary, providers, autostart, keep audio | Resound's GDI panel and rows |
+| **Tray menu / panel** | recent sessions (copy, open folder, retranscribe), settings: mic, downloads, providers, autostart, keep audio | Resound's GDI panel and rows |
 
 Everything that appears on its own also leaves on its own; nothing takes the focus from the meeting.
 
 ## Output format (first draft)
 
 ```
-Teams meeting · 2026-11-20 14:02–14:47 · German
+Teams meeting · 2026-11-20 14:02–14:47
 
 [00:00] Me: Hallo zusammen, lasst uns mit dem Release-Plan anfangen.
 [00:06] Them 1: Gerne. Ich habe gestern noch die Zahlen aktualisiert …

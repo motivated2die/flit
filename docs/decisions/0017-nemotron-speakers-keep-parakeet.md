@@ -1,6 +1,6 @@
 # 0017: Nemotron 3 for speakers; Parakeet stays the default speech model
 
-- **Status:** accepted
+- **Status:** accepted; its speech model (Parakeet) superseded by [0018](0018-one-speech-model.md)
 - **Date:** 2026-12-30
 
 ## Context

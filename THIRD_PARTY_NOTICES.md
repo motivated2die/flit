@@ -19,7 +19,7 @@ The engine bundle's own license files are unpacked with the DLLs (`%LOCALAPPDATA
 
 | Model | License |
 |---|---|
-| Parakeet Ultra, Parakeet TDT 0.6B v3 (NVIDIA, GGUF conversions by handy-computer) | CC-BY-4.0 |
+| Cohere Transcribe 2 Nano (Cohere, GGUF conversion by handy-computer) | Apache-2.0 |
 | Silero VAD v6.2 | MIT |
 | Nemotron 3 Diarization (NVIDIA, GGUF conversion by handy-computer) | [OpenMDW-1.1](https://openmdw.ai/license/1-1/) |
 

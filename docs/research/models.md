@@ -88,7 +88,7 @@ The guard, measured alone (silences sent, engine 0.6.0, Vulkan): Parakeet on `am
 
 ### Making Nano the default: what flit would need (2026-12-30)
 
-Read in the code and measured with engine 0.6.0, Vulkan, silence skipping and the loop guard; not built.
+Read in the code and measured with engine 0.6.0, Vulkan, silence skipping and the loop guard. Built the same day ([ADR 0018](../decisions/0018-one-speech-model.md)), except keeping half-done recordings apart.
 
 - **Loops:** the 19 meetings pass without one. Only `notsofar-32048-room` changed through the guard.
 - **Language hint: leave it out.** Parakeet ignores the meeting language (same WER with the right hint, the wrong one or none on 4 meetings). Nano follows it: English audio marked German got worse, German audio marked English didn't. Without a hint (`language` empty) Nano was as good as with the right one on all 19 meetings.
@@ -103,6 +103,19 @@ Read in the code and measured with engine 0.6.0, Vulkan, silence skipping and th
 - flit itself passes little vocabulary: `Config.Vocabulary` has no setting in the window. In practice it is the user's first and last name and, with voice recognition on, the known people (`App.vocabulary`). Downstream only the `@you` marks in summaries need the name spelled exactly (`mentionsAny`, `internal/summary/cues.go`).
 - **Word times** are there and good enough for speaker labels (97.4 / 100 / 94.9 / 99.3% of words right by group, Parakeet 97.6 / 100 / 95.0 / 99.1%).
 - **Gaps in the code:** the worker drops the engine's "output truncated" status when there is partial text (`worker_windows.go`, `Transcribe`), so a loop the guard doesn't recognise would lose the rest of the piece silently; `live.json` compares `Meta.Model`, which is empty for "the default", so a recording half done before the default changes would mix two models.
+
+### The other languages (2026-12-30)
+
+Seven clips each of FLEURS' test split joined with 0.6 s pauses (1-2 minutes, read speech), Nano without a hint, Vulkan. A check that they work through flit's pipeline, too little audio to rank languages:
+
+| ar | el | es | fr | it | nl | pl | pt | vi | ja | ko | zh |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 13.3% | 10.3% | 1.8% | 4.8% | 0.6% | 6.7% | 8.1% | 5.8% | 5.9% | 15.0% | 2.3% | 5.1% |
+
+WER; characters for ja, ko, zh. Two languages in turns, clip by clip: French/Spanish 3.6%, Japanese/Korean 4.8%, so a switch within a chunk is followed.
+
+- **Chinese and Japanese without a hint have no word times**: the engine splits words at spaces, so a sentence is one "word". flit runs such a piece again with `ja` or `zh`.
+- **With that hint the engine's word list leaves out characters** (punctuation, rare kanji such as 敵). flit's transcript is built from the words, so `completeWords` puts the missing text back; the result is the same text as the one-pass run.
 
 ### Limits of this measurement
 

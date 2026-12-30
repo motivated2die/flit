@@ -36,8 +36,8 @@ A build is **portable** (doesn't install itself) when a `go.mod` is next to it o
 
 ```powershell
 .\flit-debug.exe transcribe --models models --model parakeet-tdt_ctc-110m testdata\jfk.wav
-.\flit-debug.exe transcribe --models models --model parakeet-ultra --meeting testdata\meetings\de-synth-4spk
-.\flit-debug.exe transcribe --models models --model parakeet-ultra --meeting testdata\meetings\ami-IS1009a-5min --bleed
+.\flit-debug.exe transcribe --models models --meeting testdata\meetings\de-synth-4spk
+.\flit-debug.exe transcribe --models models --meeting testdata\meetings\ami-IS1009a-5min --bleed
 ```
 
 `--meeting` transcribes a test meeting's Me and Them tracks in a real engine worker and prints the WER of each against the reference (on stderr; the transcript goes to stdout). Other flags: `--lang`, `--vocab a,b,c`, `--markdown`, `--threads`, `--cpu=false` (use Vulkan GPU when `ggml-vulkan.dll` is present in the engine folder). `FLIT_ENGINE_LOG=1` shows the engine's log. A missing model is downloaded into the models folder.
@@ -45,7 +45,7 @@ A build is **portable** (doesn't install itself) when a `go.mod` is next to it o
 ## Speaker names from the call app (experiments)
 
 ```powershell
-.\flit-debug.exe transcribe --models models --model parakeet-ultra --speakers --meeting testdata\meetings\ami-IS1009a --save $env:TEMP\them.json
+.\flit-debug.exe transcribe --models models --speakers --meeting testdata\meetings\ami-IS1009a --save $env:TEMP\them.json
 go run ./cmd/flitdev callnames-sim -meeting testdata/meetings/ami-IS1009a -segments $env:TEMP\them.json
 .\scripts\uia-probe.ps1 -Process ms-teams            # during a real call: what the window exposes (texts redacted)
 .\scripts\uia-probe.ps1 -Process Zoom -Every 1 -Seconds 30 -Tree -Out probe.txt
@@ -130,7 +130,7 @@ Treat this strictly as a **workaround** when `build-release.ps1` cannot be used 
 ## Trying an installed build
 
 1. Build: `powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0` (output: `Desktop\flit-0.1.0\flit.exe`).
-2. Optional, saves a 0.9 GB download: copy `models\parakeet-ultra`, `models\silero-vad-v6.2` and `models\nemotron-3-diarization` into `%LOCALAPPDATA%\flit\models\` (same folder names).
+2. Optional, saves a 0.65 GB download: copy `models\cohere-transcribe-2.0-nano`, `models\silero-vad-v6.2` and `models\nemotron-3-diarization` into `%LOCALAPPDATA%\flit\models\` (same folder names).
 3. Run `flit.exe` from the Desktop folder. It installs itself to `%LOCALAPPDATA%\Programs\flit`, adds a Start Menu entry, an Installed-apps entry and autostart, starts the installed copy, and says hello in the notch. No admin prompt. A copy built on this PC carries no download mark, so SmartScreen doesn't ask.
 4. Use it: join a Teams/Zoom/Meet call, or right-click the tray icon → Start recording. Data: `%LOCALAPPDATA%\flit` (`sessions\`, `models\`, `config.json`, `debug.log`).
 5. Rebuild with a higher version and run it again to update in place. Uninstall: flit's Settings → Uninstall… (choose to keep or delete the recordings), or Windows' Settings → Apps → Installed apps → flit (recordings stay).
