@@ -262,6 +262,8 @@ func TestCleanupOldAudioAndAll(t *testing.T) {
 			old = s
 		}
 	}
+	recent.Meta.Started = time.Now().Add(-24 * time.Hour)
+	recent.Save()
 	old.Meta.Started = time.Now().Add(-40 * 24 * time.Hour)
 	old.Save()
 	for _, s := range []*session.Session{recent, old} {
