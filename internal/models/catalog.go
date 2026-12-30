@@ -105,18 +105,20 @@ var Catalog = []Model{
 		License: "MIT",
 	},
 	{
-		ID: "sortformer-4spk-v2.1", Name: "Streaming Sortformer 4spk v2.1", Role: RoleDiarize,
-		Repo: "handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf", Revision: "ae4afbb5c3d33b71cf2dbf600022b655ee706dd0",
-		File: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf", Size: 139310336,
-		SHA256:  "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9",
-		License: "NVIDIA Open Model License",
-	},
-	{
 		ID: "nemotron-3-diarization", Name: "Nemotron 3 Diarization", Role: RoleDiarize,
 		Repo: "handy-computer/Nemotron-3-Diarization-gguf", Revision: "dfb4385f5adcd8a108821404b787dbf3835b4590",
 		File: "Nemotron-3-Diarization-Q8_0.gguf", Size: 108664384,
 		SHA256:  "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
 		License: "OpenMDW-1.1",
+	},
+	// The speaker model before Nemotron, kept for comparisons (flitdev,
+	// --diar-model).
+	{
+		ID: "sortformer-4spk-v2.1", Name: "Streaming Sortformer 4spk v2.1", Role: RoleDiarize,
+		Repo: "handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf", Revision: "ae4afbb5c3d33b71cf2dbf600022b655ee706dd0",
+		File: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf", Size: 139310336,
+		SHA256:  "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9",
+		License: "NVIDIA Open Model License",
 	},
 	{
 		ID: "3dspeaker-campplus-en", Name: "3D-Speaker CAM++", Role: RoleSpeakerID,

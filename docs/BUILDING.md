@@ -15,7 +15,7 @@ No C compiler: flit is pure Go and calls the engine's prebuilt DLLs ([decisions/
 
 ```powershell
 go run ./cmd/flitdev engine     # transcribe.cpp CPU DLLs (18 MB download) → internal/engine/native/files (add -vulkan to also extract ggml-vulkan.dll for dev)
-go run ./cmd/flitdev models     # test models: whisper-tiny, parakeet 110M, Silero VAD, Sortformer (~320 MB) → models/
+go run ./cmd/flitdev models     # test models: whisper-tiny, parakeet 110M, Silero VAD, the speaker models → models/
 go run ./cmd/flitdev testdata   # test meetings (~160 MB download) → testdata/meetings/
 go run ./cmd/flitdev icon       # assets/flit.ico from assets/logo.png (also done by the release script)
 go-winres make --in winres\winres.json --out cmd\flit\rsrc --arch amd64
@@ -130,7 +130,7 @@ Treat this strictly as a **workaround** when `build-release.ps1` cannot be used 
 ## Trying an installed build
 
 1. Build: `powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0` (output: `Desktop\flit-0.1.0\flit.exe`).
-2. Optional, saves a 0.9 GB download: copy `models\parakeet-ultra`, `models\silero-vad-v6.2` and `models\sortformer-4spk-v2.1` into `%LOCALAPPDATA%\flit\models\` (same folder names).
+2. Optional, saves a 0.9 GB download: copy `models\parakeet-ultra`, `models\silero-vad-v6.2` and `models\nemotron-3-diarization` into `%LOCALAPPDATA%\flit\models\` (same folder names).
 3. Run `flit.exe` from the Desktop folder. It installs itself to `%LOCALAPPDATA%\Programs\flit`, adds a Start Menu entry, an Installed-apps entry and autostart, starts the installed copy, and says hello in the notch. No admin prompt. A copy built on this PC carries no download mark, so SmartScreen doesn't ask.
 4. Use it: join a Teams/Zoom/Meet call, or right-click the tray icon → Start recording. Data: `%LOCALAPPDATA%\flit` (`sessions\`, `models\`, `config.json`, `debug.log`).
 5. Rebuild with a higher version and run it again to update in place. Uninstall: flit's Settings → Uninstall… (choose to keep or delete the recordings), or Windows' Settings → Apps → Installed apps → flit (recordings stay).

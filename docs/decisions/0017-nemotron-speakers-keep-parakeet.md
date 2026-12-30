@@ -1,6 +1,6 @@
 # 0017: Nemotron 3 for speakers; Parakeet stays the default speech model
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-30
 
 ## Context
@@ -20,12 +20,12 @@ Option 1. The Cohere models stay in the catalog, not the default; the 2B is a ca
 
 ## Consequences
 
-- Not shippable before the loop on engine 0.6.0's GPU path is handled: Parakeet itself looped there on one of 19 meetings, and does not on 0.4.2. Needed: `Options.SkipSilence` on by default, plus a guard that detects a repeated phrase in a chunk's result and redoes or cuts it. The guard is not written yet.
-- The texts that say "up to four people" and "139 MB" change (`internal/app/window_windows.go`, `internal/app/speakers_windows.go`), and OpenMDW-1.1 goes into the licenses.
-- Existing installs download the new speaker model (109 MB) and the engine's new Vulkan DLL (18 MB).
+- Parakeet itself looped on engine 0.6.0's GPU path on one of 19 meetings, and does not on 0.4.2. So two things ship with the engine: long silences are always left out (`speechPieces`), and a guard redoes a chunk whose result repeats a phrase (`internal/pipeline/loop.go`; [research/models.md](../research/models.md#loops-in-silence)).
+- Existing installs download the new speaker model (109 MB) and, with the graphics processor on, the engine's new Vulkan DLL (18 MB). The old speaker model (139 MB) stays in the models folder, unused; nothing removes it yet.
+- Sortformer stays in the catalog for comparisons (`flit transcribe --diar-model`).
 
 ## Revisit when
 
-- the loop guard exists and Nano passes these meetings without a loop, or
+- Nano passes all these meetings without a loop now that the guard exists (checked on one so far), or
 - Cohere 2 gets vocabulary support in transcribe.cpp, or
 - real German meetings with references show a different order.

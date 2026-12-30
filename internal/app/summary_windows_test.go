@@ -201,20 +201,20 @@ func TestDebugLinesActiveTaskModel(t *testing.T) {
 	if !strings.Contains(lines[0], "Parakeet") {
 		t.Fatalf("idle debugLines=%q", lines)
 	}
-	// Finding speakers: Sortformer diarization model.
+	// Finding speakers: the diarization model.
 	a.finding = a.sessions[0]
 	a.dbg.at = time.Time{}
 	lines = a.debugLines()
-	if !strings.Contains(lines[0], "Sortformer") {
+	if !strings.Contains(lines[0], "Nemotron") {
 		t.Fatalf("finding speakers debugLines=%q", lines)
 	}
 	a.finding = nil
-	// Transcribing in speaker stage (>= 80% with speakers on): Sortformer.
+	// Transcribing in speaker stage (>= 80% with speakers on): the same.
 	a.working = a.sessions[0]
 	a.progress = 0.80
 	a.dbg.at = time.Time{}
 	lines = a.debugLines()
-	if !strings.Contains(lines[0], "Sortformer") {
+	if !strings.Contains(lines[0], "Nemotron") {
 		t.Fatalf("diarization stage debugLines=%q", lines)
 	}
 	a.working = nil

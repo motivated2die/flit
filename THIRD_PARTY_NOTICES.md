@@ -21,7 +21,7 @@ The engine bundle's own license files are unpacked with the DLLs (`%LOCALAPPDATA
 |---|---|
 | Parakeet Ultra, Parakeet TDT 0.6B v3 (NVIDIA, GGUF conversions by handy-computer) | CC-BY-4.0 |
 | Silero VAD v6.2 | MIT |
-| Streaming Sortformer 4spk v2.1 (NVIDIA) | NVIDIA Open Model License |
+| Nemotron 3 Diarization (NVIDIA, GGUF conversion by handy-computer) | [OpenMDW-1.1](https://openmdw.ai/license/1-1/) |
 
 ## Development only (not shipped)
 
