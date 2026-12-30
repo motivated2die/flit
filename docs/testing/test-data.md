@@ -29,6 +29,20 @@ Built by `go run ./cmd/flitdev speaker-data` into `testdata/meetings/` for cross
 | `de-synth-4spk-b` | 4:49 | German | same 4 as `de-synth-4spk` (held-out MLS utterances 5–9) | Cross-recording German genuine trials |
 | `de-synth-impostors` | 5:13 | German | 4 unseen MLS German speakers | Cross-recording German impostors |
 
+### More than four people (`flitdev many-speakers`)
+
+Built by `go run ./cmd/flitdev many-speakers` (~550 MB download into `.cache/notsofar/`):
+
+| Meeting | Length | Language | Speakers | Tracks |
+|---|---|---|---|---|
+| `notsofar-32040`, `-32048` | 6 min each | English | 5 Them | them (all headsets mixed) |
+| `notsofar-32180`, `-32185` | 6 min each | English | 6 Them | them |
+| `notsofar-32100`, `-32107` | 8 min each | English | 7 Them | them |
+| the same with `-room` | | | | them (one conference-room microphone) |
+| `de-synth-8spk` | 7:52 | German | 8 (1 Me, 7 Them) | me, them, mix, me-bleed |
+
+NOTSOFAR-1 (Microsoft, CC BY 4.0), eval set, pinned to a dataset revision: real meetings in one room, two per group size, one natural and one with deliberate overlaps or short turns. There is no Me; the headsets aren't gated, so each also hears the room.
+
 Each folder: `meeting.json` (source, license, attribution, speakers with their track and label, reference segments with text and times), the WAVs (16 kHz mono 16-bit) and `reference.rttm`. Read with `internal/eval`.
 
 ### AMI IS1009a

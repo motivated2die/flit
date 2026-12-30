@@ -20,3 +20,4 @@ Architecture decision records: one choice per file, numbered in order. A record 
 | [0014](0014-gpu-assisted-transcription.md) | Optional Vulkan GPU acceleration for transcription and diarization (on-demand 18 MB download, DXGI check, 3-mode setting, CPU fallback) | accepted |
 | [0015](0015-m4a-audio-storage.md) | Store recordings as 48 kHz M4A (AAC-LC via Windows Media Foundation: mono mic, stereo meeting, crash-safe ADTS → M4A, WAV fallback) | accepted |
 | [0016](0016-encryption-at-rest.md) | Default at-rest encryption (AES-256-GCM + HKDF envelope keys, DPAPI + `FLIT-` recovery key, streaming AEAD, encrypted `.zip` export/import) | accepted |
+| [0017](0017-nemotron-speakers-keep-parakeet.md) | Nemotron 3 (8 speakers) replaces Sortformer after a loop guard; Parakeet Ultra stays the default over Cohere Transcribe 2 | proposed |

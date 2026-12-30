@@ -36,6 +36,55 @@ English-only models that would beat these for English (parakeet-unified-en-0.6b 
 - **Whisper large-v3(-turbo)** has comparable WER and supports a context prompt, but at 1–1.4× real time on CPU it is only practical with a GPU. Whisper is also known to hallucinate on silence, which matters for a mostly silent "Me" track (unverified here; the Parakeet family has no autoregressive decoder and so doesn't loop the same way).
 - **Qwen3-ASR-1.7B** has the best English and good German but is 5× slower than Parakeet and has no timestamps. Not for CPU.
 
+## Cohere Transcribe 2, measured (2026-12-30)
+
+Cohere released Transcribe 2 (2B) and Transcribe 2 Nano (450M) in December 2026 under Apache-2.0. Unlike the March model in the table above they have word timestamps (10 ms) and detect the language. transcribe.cpp 0.6.0 runs both, through the same calls flit already makes.
+
+Measured with `flit transcribe --cpu=false --skip-silence --speakers --meeting …` on 19 test meetings (34,584 reference words; [testing/test-data.md](../testing/test-data.md)), Q8_0 files, engine 0.6.0, RX 7800 XT. WER, lower is better:
+
+| Meetings | Parakeet Ultra | Cohere 2 Nano | Cohere 2 (2B) |
+|---|---:|---:|---:|
+| AMI, 3 meetings: Me / Them | 12.3 / 17.4% | 12.5 / 16.4% | **10.6 / 15.5%** |
+| German synthetic, 4 meetings: Me / Them | 7.9 / 11.5% | 5.6 / 9.5% | **3.2 / 7.8%** |
+| NOTSOFAR, 5-7 people, headset mix (6) | 35.9% | 33.1% | **32.1%** |
+| NOTSOFAR, the same through a room microphone (6) | 38.0% | 37.4% | **35.0%** |
+| All words pooled | 28.3% | 26.9% | **25.3%** |
+| Meetings with fewer errors than Parakeet | | 18 of 19 | 19 of 19 |
+
+NOTSOFAR's absolute figures are high because people talk over each other and one text stream can't hold both; compare the columns, not the rows.
+
+Cost, `ami-IS1009a-5min` (Ryzen 7 5800X3D; CPU at Balanced: 50%, 4 threads; median of 3 interleaved runs, a game running in the background, so read them as ratios):
+
+| | Parakeet Ultra | Cohere 2 Nano | Cohere 2 (2B) |
+|---|---:|---:|---:|
+| Download | 740 MB | 528 MB | 2,352 MB |
+| CPU speed | 11.1× real time | **16.5×** | 4.2× |
+| Worker's peak memory on CPU, with VAD and speaker model¹ | 1,560 MB | **828 MB** | 2,675 MB |
+| Vulkan speed (one run, Me / Them) | 51 / 61× | **90 / 134×** | 50 / 99× |
+
+¹ Parakeet with Sortformer, the Cohere models with Nemotron 3.
+
+transcribe.cpp's own figures on a Ryzen 7 PRO 4750U, close to the work laptop, give the same order (35 s clip, CPU / Vulkan): Parakeet Ultra 11.6 / 21.8×, Nano 17.0 / 30.2×, 2B 4.6 / 9.2×. Not measured on the laptop itself.
+
+### Loops in silence
+
+Without `--skip-silence`, chunks with long silence (a "Me" track while others talk) made models repeat a phrase for the rest of the chunk:
+
+- **Nano** looped on 4 mic tracks (German Me: 131% WER instead of 5.6%) and on a real recording. transcribe.cpp has no repetition stop for this family (`docs/models/cohere-v2.md`).
+- **Parakeet Ultra** looped once, on engine 0.6.0 with Vulkan only: `ami-IS1009b` Me at 29:22, about 2,370 words of "you know" (169.5% WER instead of 11.0%). It repeats on every run and on the clip 28:20-30:40. Engine 0.6.0 on CPU and engine 0.4.2 on CPU and Vulkan don't do it. Cause unknown; not reported upstream yet.
+- **2B**: none.
+
+`Options.SkipSilence` (`internal/pipeline`, off in the app) sends only the stretches with speech, by the voice activity already computed, leaving out silences of 2 s or more. It removed every loop above and didn't cost accuracy (Parakeet's Them: AMI 17.7 → 17.4%, German 12.1 → 11.5%). It is not a complete fix: Nano still looped for 231 words in `notsofar-32048-room`, where the noise counts as speech. A loop guard on the result is still needed.
+
+### What Cohere 2 lacks
+
+- **Custom vocabulary.** Parakeet takes the user's terms; the Cohere 2 port takes neither terms nor a prompt, so names and jargon can't be taught.
+- **Languages:** 14 (German and English included) against 25.
+
+### Limits of this measurement
+
+The German set is read audiobook speech, which any of these models may have seen in training. There are no real German meetings with references, no mixed German/English, and vocabulary boosting wasn't part of the comparison.
+
 ## Mixed German/English
 
 German workplace meetings switch languages mid-sentence and use English terms in German sentences. Unknown so far:

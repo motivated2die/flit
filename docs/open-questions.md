@@ -12,6 +12,8 @@ Grouped by who or what can answer them. Remove a question once answered, and not
 ## For measurement (needs code and recordings)
 
 - Chunk length and cutting strategy vs. WER and term recall ([research/long-form-chunking.md](research/long-form-chunking.md#experiment-plan)).
+- Why Parakeet loops on engine 0.6.0 with Vulkan, and a guard against loops ([research/models.md](research/models.md#loops-in-silence)); then whether Cohere Transcribe 2 Nano is safe as the default.
+- Cohere Transcribe 2 and Nemotron 3 on the work laptop (speed, memory) and on real German meetings.
 - parakeet-ultra vs. tdt-v3 vs. canary-1b-v2 on German/mixed meetings ([research/models.md](research/models.md)).
 - Speakers on real meetings: how often Sortformer splits one person in two or merges two, German vs English, more than four people ([research/diarization.md](research/diarization.md#next-steps)). Synthetic and AMI results: 79–89% of words with the right speaker.
 - Recognising people across recordings: how well speaker embeddings match the same person across meetings (AMI IS1009a→b–d, then own recurring meetings), and at what threshold. Plan and options: [research/speaker-identity.md](research/speaker-identity.md#experiment-plan-before-any-ui).

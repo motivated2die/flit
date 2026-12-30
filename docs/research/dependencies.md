@@ -29,7 +29,7 @@ Checked with `go list -m -u all`, `https://go.dev/dl/?mode=json`, the GitHub API
 
 | What | Pinned | Latest | Notes |
 |---|---|---|---|
-| transcribe.cpp bundle (`internal/engine/native/native.go`) | 0.4.2 | v0.4.2 (2026-11-12) | No published security advisories. ggml parses GGUF model files; flit only loads models whose SHA-256 is pinned in `internal/models/catalog.go`, so a malicious model would have to replace a pinned file, which the hash check refuses |
+| transcribe.cpp bundle (`internal/engine/native/native.go`) | 0.6.0 | v0.6.0 (2026-12-07) | No published security advisories. ggml parses GGUF model files; flit only loads models whose SHA-256 is pinned in `internal/models/catalog.go`, so a malicious model would have to replace a pinned file, which the hash check refuses |
 | Models (`internal/models/catalog.go`) | pinned Hugging Face revisions | — | Not reviewed for newer versions here: a model change is a measured decision ([research/models.md](models.md)), not a dependency bump |
 | Tabler Icons (`scripts/add-icon.ps1`) | 3.49.0 | — | SVG files committed to the repository; no code |
 
