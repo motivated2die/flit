@@ -119,12 +119,8 @@ func (p *Progressive) Step(ctx context.Context, e Engine, src Source, final bool
 				return chunks, err
 			}
 			if hasSpeech(s, speech) {
-				pieces := []chunk.Span{s}
-				if opt.SkipSilence {
-					pieces = speechPieces(s, speech)
-				}
-				for _, pc := range pieces {
-					segs, err := e.Transcribe(ctx, win[pc.Start:pc.End], opt)
+				for _, pc := range speechPieces(s, speech) {
+					segs, err := transcribePiece(ctx, e, win[pc.Start:pc.End], opt, loopSplits)
 					if err != nil {
 						return chunks, fmt.Errorf("chunk at %s: %w", at(int(base)+pc.Start), err)
 					}

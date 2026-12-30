@@ -36,7 +36,6 @@ func runTranscribe(args []string) int {
 	fs := flag.NewFlagSet("transcribe", flag.ContinueOnError)
 	lang := fs.String("lang", "", "meeting language (de, en); default from config")
 	modelID := fs.String("model", "", "ASR model id (default: the language's default)")
-	skipSilence := fs.Bool("skip-silence", false, "send only the stretches with speech to the model")
 	diarID := fs.String("diar-model", "", "with --speakers: diarization model id (default: the app's)")
 	modelsDir := fs.String("models", "", "models folder (default: <data>\\models)")
 	me := fs.String("me", "", "microphone track")
@@ -145,7 +144,7 @@ func runTranscribe(args []string) int {
 	}
 	defer sup.Close()
 
-	opt := pipeline.Options{Language: *lang, SkipSilence: *skipSilence}
+	opt := pipeline.Options{Language: *lang}
 	if *vocab != "" {
 		opt.Vocabulary = strings.Split(*vocab, ",")
 	}

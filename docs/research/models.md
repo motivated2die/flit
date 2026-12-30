@@ -40,7 +40,7 @@ English-only models that would beat these for English (parakeet-unified-en-0.6b 
 
 Cohere released Transcribe 2 (2B) and Transcribe 2 Nano (450M) in December 2026 under Apache-2.0. Unlike the March model in the table above they have word timestamps (10 ms) and detect the language. transcribe.cpp 0.6.0 runs both, through the same calls flit already makes.
 
-Measured with `flit transcribe --cpu=false --skip-silence --speakers --meeting …` on 19 test meetings (34,584 reference words; [testing/test-data.md](../testing/test-data.md)), Q8_0 files, engine 0.6.0, RX 7800 XT. WER, lower is better:
+Measured with `flit transcribe --cpu=false --speakers --meeting …` on 19 test meetings (34,584 reference words; [testing/test-data.md](../testing/test-data.md)), Q8_0 files, engine 0.6.0, RX 7800 XT. WER, lower is better:
 
 | Meetings | Parakeet Ultra | Cohere 2 Nano | Cohere 2 (2B) |
 |---|---:|---:|---:|
@@ -68,13 +68,18 @@ transcribe.cpp's own figures on a Ryzen 7 PRO 4750U, close to the work laptop, g
 
 ### Loops in silence
 
-Without `--skip-silence`, chunks with long silence (a "Me" track while others talk) made models repeat a phrase for the rest of the chunk:
+When a whole chunk goes to the model, chunks with long silence (a "Me" track while others talk) made models repeat a phrase for the rest of the chunk:
 
 - **Nano** looped on 4 mic tracks (German Me: 131% WER instead of 5.6%) and on a real recording. transcribe.cpp has no repetition stop for this family (`docs/models/cohere-v2.md`).
 - **Parakeet Ultra** looped once, on engine 0.6.0 with Vulkan only: `ami-IS1009b` Me at 29:22, about 2,370 words of "you know" (169.5% WER instead of 11.0%). It repeats on every run and on the clip 28:20-30:40. Engine 0.6.0 on CPU and engine 0.4.2 on CPU and Vulkan don't do it. Cause unknown; not reported upstream yet.
 - **2B**: none.
 
-`Options.SkipSilence` (`internal/pipeline`, off in the app) sends only the stretches with speech, by the voice activity already computed, leaving out silences of 2 s or more. It removed every loop above and didn't cost accuracy (Parakeet's Them: AMI 17.7 → 17.4%, German 12.1 → 11.5%). It is not a complete fix: Nano still looped for 231 words in `notsofar-32048-room`, where the noise counts as speech. A loop guard on the result is still needed.
+flit does two things about it (`internal/pipeline`):
+
+1. **Long silences are left out** (`speechPieces`): only the stretches with speech, by the voice activity already computed, go to the model; silences of 2 s or more don't. This removed every loop above and didn't cost accuracy (Parakeet's Them: AMI 17.7 → 17.4%, German 12.1 → 11.5%). Alone it is not enough: Nano still looped for 231 words in `notsofar-32048-room`, where the noise counts as speech.
+2. **A loop guard** (`loop.go`): a phrase of up to 20 words that comes at least 5 times in a row and makes up at least 16 words is a loop. The audio is redone in two halves, cut at a quiet point, at most twice over; if it still loops, the phrase is kept once. Somebody really saying one word 16 times in a row loses the repeats.
+
+The guard, measured alone (silences sent, engine 0.6.0, Vulkan): Parakeet on `ami-IS1009b` Me 169.5 → 13.6% WER; the clip 2573 → about 200 words. With both, Nano on `notsofar-32048-room` 43.8 → 33.6%, no loop left.
 
 ### What Cohere 2 lacks
 
