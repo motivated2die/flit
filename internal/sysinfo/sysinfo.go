@@ -11,9 +11,10 @@ import (
 
 // Stats are a process's figures at one moment.
 type Stats struct {
-	WorkingSet uint64        // bytes in RAM
-	Private    uint64        // bytes committed by the process alone
-	CPU        time.Duration // user + kernel time so far
+	PeakWorkingSet, PeakPrivate uint64        // highest so far, in bytes
+	WorkingSet                  uint64        // bytes in RAM
+	Private                     uint64        // bytes committed by the process alone
+	CPU                         time.Duration // user + kernel time so far
 }
 
 // CPUMeter turns successive CPU times into a percentage of the whole

@@ -150,7 +150,7 @@ func TestTranscriptionProgressAndGPUMeters(t *testing.T) {
 			ASR: m,
 			PID: os.Getpid(),
 			Info: engine.Info{
-				Version:     "0.4.2",
+				Version:     "0.6.0",
 				Backend:     "vulkan",
 				DeviceName:  "Vulkan0",
 				DeviceDesc:  "AMD Radeon RX 7800 XT",

@@ -20,7 +20,7 @@ func TestDiarizeThemTrack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if d.MaxSpeakers != 4 || d.SampleRate != 16000 || !d.sortformer {
+	if d.MaxSpeakers != 4 || d.SampleRate != 16000 || d.extInit == 0 {
 		t.Fatalf("info: %+v", d)
 	}
 	start := time.Now()
@@ -42,5 +42,34 @@ func TestDiarizeThemTrack(t *testing.T) {
 	// meeting (docs/research/diarization.md, measured 2026-11-21).
 	if len(speakers) < 3 || len(speakers) > 4 {
 		t.Errorf("%d speakers, want 3 (or 4 with the known split)", len(speakers))
+	}
+}
+
+// Nemotron 3 on a synthetic German meeting whose Them track holds seven
+// people (go run ./cmd/flitdev many-speakers).
+func TestDiarizeSevenSpeakers(t *testing.T) {
+	m := testModel(t, "nemotron-3-diarization")
+	name := filepath.Join("meetings", "de-synth-8spk", "them.wav")
+	if _, err := os.Stat(filepath.Join(repo(), "testdata", name)); err != nil {
+		t.Skip("no test meeting (go run ./cmd/flitdev many-speakers)")
+	}
+	d, err := m.NewDiarizer(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if d.MaxSpeakers != 8 || d.SampleRate != 16000 || d.extInit == 0 {
+		t.Fatalf("info: %+v", d)
+	}
+	turns, err := d.Run(fixture(t, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	speakers := map[int]bool{}
+	for _, tr := range turns {
+		speakers[tr.Speaker] = true
+	}
+	if len(speakers) != 7 {
+		t.Errorf("%d speakers, want 7", len(speakers))
 	}
 }

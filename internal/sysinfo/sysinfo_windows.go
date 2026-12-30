@@ -42,6 +42,7 @@ func Process(pid uint32) (Stats, error) {
 		return st, err
 	}
 	st.WorkingSet, st.Private = uint64(c.WorkingSetSize), uint64(c.PrivateUsage)
+	st.PeakWorkingSet, st.PeakPrivate = uint64(c.PeakWorkingSetSize), uint64(c.PeakPagefileUsage)
 	var creation, exit, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err == nil {
 		ft := func(f windows.Filetime) time.Duration {

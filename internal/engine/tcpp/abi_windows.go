@@ -2,7 +2,7 @@ package tcpp
 
 import "unsafe"
 
-// Go mirrors of transcribe.h's public structs (v0.4.2, ABI f99ad4169374b8f3),
+// Go mirrors of transcribe.h's public structs (v0.6.0, ABI bbf5386cbd965136),
 // laid out field for field. Go and the Windows x64 C ABI align these types
 // the same way (int32 4, int64 and pointers 8, bool 1), so the padding
 // matches. checkABI compares every size with the DLL's own
@@ -24,6 +24,7 @@ type deviceInfo struct {
 	MemoryFree  uint64
 	DeviceType  int32
 	_           uint32
+	DeviceUUID  *byte
 }
 
 type modelLoadParams struct {
@@ -31,6 +32,8 @@ type modelLoadParams struct {
 	Backend    int32 // transcribe_backend_request
 	Device     uintptr
 	NoMmap     bool
+	// MetadataOnly reads just the GGUF header; sessions refuse such a model.
+	MetadataOnly bool
 }
 
 type sessionParams struct {
@@ -56,6 +59,7 @@ type runParams struct {
 	NVocabulary     int32
 	Prompt          *byte
 	Prefix          *byte
+	TranscriptStyle int32 // transcribe_transcript_style; 0: the model's default
 }
 
 type capabilities struct {
@@ -131,6 +135,7 @@ type diarizeInfo struct {
 	StructSize  uint64
 	SampleRate  int32
 	MaxSpeakers int32
+	Streaming   bool
 }
 
 type diarizeSessionParams struct {
@@ -150,15 +155,16 @@ type speakerSegment struct {
 	P          float32
 }
 
-// ext mirrors struct transcribe_ext; sortformerExt the Sortformer run
-// extension (include/transcribe/sortformer.h), whose size the DLL's init
-// function writes into ext.Size (checked before use).
+// ext mirrors struct transcribe_ext; diarExt the run extension that both
+// diarization families take (include/transcribe/sortformer.h and
+// nemotron3_diar.h: the same layout, another kind), whose size the DLL's
+// init function writes into ext.Size (checked before use).
 type ext struct {
 	Size uint64
 	Kind uint32
 }
 
-type sortformerExt struct {
+type diarExt struct {
 	Ext    ext
 	Preset int32
 }

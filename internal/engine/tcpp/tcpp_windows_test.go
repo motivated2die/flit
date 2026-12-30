@@ -80,7 +80,7 @@ func fixture(t *testing.T, name string) []float32 {
 
 func TestLoadChecksABI(t *testing.T) {
 	l := testLib(t)
-	if v := l.Version(); !strings.HasPrefix(v, "0.4.2") {
+	if v := l.Version(); !strings.HasPrefix(v, "0.6.0") {
 		t.Errorf("version %q", v)
 	}
 }

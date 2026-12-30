@@ -36,6 +36,8 @@ func runTranscribe(args []string) int {
 	fs := flag.NewFlagSet("transcribe", flag.ContinueOnError)
 	lang := fs.String("lang", "", "meeting language (de, en); default from config")
 	modelID := fs.String("model", "", "ASR model id (default: the language's default)")
+	skipSilence := fs.Bool("skip-silence", false, "send only the stretches with speech to the model")
+	diarID := fs.String("diar-model", "", "with --speakers: diarization model id (default: the app's)")
 	modelsDir := fs.String("models", "", "models folder (default: <data>\\models)")
 	me := fs.String("me", "", "microphone track")
 	them := fs.String("them", "", "meeting track")
@@ -45,7 +47,7 @@ func runTranscribe(args []string) int {
 	threads := fs.Int("threads", 0, "engine threads (0: default)")
 	meeting := fs.String("meeting", "", "a test meeting folder (testdata/meetings/…): transcribe its tracks and score them")
 	bleed := fs.Bool("bleed", false, "with --meeting: use the mic track with loudspeaker bleed (me-bleed.wav)")
-	speakers := fs.Bool("speakers", false, "tell the speakers on the meeting track apart (Sortformer)")
+	speakers := fs.Bool("speakers", false, "tell the speakers on the meeting track apart")
 	realtime := fs.Bool("realtime", false, "with --live-step: feed both tracks at the meeting's own pace, logging how far behind and the engine's CPU")
 	liveStep := fs.Int("live-step", 0, "simulate transcribing during the meeting: feed each track in slices of this many seconds")
 	cpuLimit := fs.Int("cpu-limit", 0, "cap the engine worker at this percent of all processors, at low priority (as during a meeting)")
@@ -101,6 +103,12 @@ func runTranscribe(args []string) int {
 	vad, _ := models.Default(models.RoleVAD, "")
 	need := []models.Model{asr, vad}
 	diar, _ := models.Default(models.RoleDiarize, "")
+	if *diarID != "" {
+		if diar, ok = models.ByID(*diarID); !ok || diar.Role != models.RoleDiarize {
+			fmt.Fprintf(os.Stderr, "no diarization model %q\n", *diarID)
+			return 2
+		}
+	}
 	if *speakers {
 		need = append(need, diar)
 	}
@@ -137,7 +145,7 @@ func runTranscribe(args []string) int {
 	}
 	defer sup.Close()
 
-	opt := pipeline.Options{Language: *lang}
+	opt := pipeline.Options{Language: *lang, SkipSilence: *skipSilence}
 	if *vocab != "" {
 		opt.Vocabulary = strings.Split(*vocab, ",")
 	}
@@ -254,6 +262,11 @@ func runTranscribe(args []string) int {
 			}
 		}
 		fmt.Fprintf(os.Stderr, "mic speakers: %d turns, %d speakers after %.0f%% threshold, %.0f s in %.1f s (%.1f× real time)\n", len(raw), len(n), 100*transcript.MicDiarizeMinShare, secs, time.Since(start).Seconds(), secs/time.Since(start).Seconds())
+	}
+	if pid := sup.PID(); pid > 0 {
+		if st, err := sysinfo.Process(uint32(pid)); err == nil {
+			fmt.Fprintf(os.Stderr, "worker: %.0f MB peak working set, %.0f MB peak private, %.0f s CPU time\n", float64(st.PeakWorkingSet)/1e6, float64(st.PeakPrivate)/1e6, st.CPU.Seconds())
+		}
 	}
 	if *save != "" {
 		b, err := json.MarshalIndent(themSegs, "", " ")

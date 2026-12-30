@@ -63,6 +63,9 @@ type Options struct {
 	// Speakers asks the session job to tell the speakers on the meeting's
 	// track apart (not sent to the engine).
 	Speakers bool `json:"-"`
+	// SkipSilence sends only a chunk's stretches of speech to the model
+	// (see speechPieces), for models whose decoder writes text into silence.
+	SkipSilence bool `json:"-"`
 }
 
 // Segment is an engine result, times in milliseconds.
@@ -100,6 +103,31 @@ func hasSpeech(s chunk.Span, speech []chunk.Span) bool {
 		}
 	}
 	return false
+}
+
+// How SkipSilence cuts a chunk: silences this long are left out, and this
+// much audio is kept around speech.
+const (
+	skipGap = 2 * Rate
+	skipPad = Rate / 4
+)
+
+// speechPieces returns the stretches of s that hold speech, padded, joined
+// across silences shorter than skipGap.
+func speechPieces(s chunk.Span, speech []chunk.Span) []chunk.Span {
+	var out []chunk.Span
+	for _, sp := range speech {
+		if sp.Start >= s.End || sp.End <= s.Start {
+			continue
+		}
+		p := chunk.Span{Start: max(s.Start, sp.Start-skipPad), End: min(s.End, sp.End+skipPad)}
+		if n := len(out); n > 0 && p.Start-out[n-1].End < skipGap {
+			out[n-1].End = max(out[n-1].End, p.End)
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func at(sample int) time.Duration { return time.Duration(sample) * time.Second / Rate }

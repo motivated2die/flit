@@ -79,6 +79,24 @@ var Catalog = []Model{
 		SHA256:  "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
 		License: "CC-BY-4.0", Timestamps: true,
 	},
+	// Measured against Parakeet Ultra in docs/research/models.md. They take no
+	// custom vocabulary.
+	{
+		ID: "cohere-transcribe-2.0", Name: "Cohere Transcribe 2", Role: RoleASR,
+		Languages: cohere14,
+		Repo:      "handy-computer/cohere-transcribe-2.0-gguf", Revision: "c5ee570b152bafdede71a08da15a10526d889209",
+		File: "cohere-transcribe-2.0-Q8_0.gguf", Size: 2352361856,
+		SHA256:  "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+		License: "Apache-2.0", Timestamps: true,
+	},
+	{
+		ID: "cohere-transcribe-2.0-nano", Name: "Cohere Transcribe 2 Nano", Role: RoleASR,
+		Languages: cohere14,
+		Repo:      "handy-computer/cohere-transcribe-2.0-nano-gguf", Revision: "e964315c3683c5c767418452ccce0819f455ac11",
+		File: "cohere-transcribe-2.0-nano-Q8_0.gguf", Size: 527797280,
+		SHA256:  "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+		License: "Apache-2.0", Timestamps: true,
+	},
 	{
 		ID: "silero-vad-v6.2", Name: "Silero VAD v6.2", Role: RoleVAD,
 		Repo: "handy-computer/silero-vad-v6.2-gguf", Revision: "97bbd75179f535e4708bccdf61e9278b8b60dfc7",
@@ -92,6 +110,13 @@ var Catalog = []Model{
 		File: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf", Size: 139310336,
 		SHA256:  "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9",
 		License: "NVIDIA Open Model License",
+	},
+	{
+		ID: "nemotron-3-diarization", Name: "Nemotron 3 Diarization", Role: RoleDiarize,
+		Repo: "handy-computer/Nemotron-3-Diarization-gguf", Revision: "dfb4385f5adcd8a108821404b787dbf3835b4590",
+		File: "Nemotron-3-Diarization-Q8_0.gguf", Size: 108664384,
+		SHA256:  "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+		License: "OpenMDW-1.1",
 	},
 	{
 		ID: "3dspeaker-campplus-en", Name: "3D-Speaker CAM++", Role: RoleSpeakerID,
@@ -160,6 +185,8 @@ var Catalog = []Model{
 }
 
 var european25 = []string{"bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"}
+
+var cohere14 = []string{"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
 
 // ByID returns the model with that ID.
 func ByID(id string) (Model, bool) {

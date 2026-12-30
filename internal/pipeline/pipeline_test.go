@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/motivated2die/flit/internal/chunk"
 	"github.com/motivated2die/flit/internal/transcript"
 )
 
@@ -187,5 +188,18 @@ func TestProgressiveEqualsWhole(t *testing.T) {
 	}
 	if saves == 0 || p.Done != int64(len(pcm)) {
 		t.Fatalf("saves %d, done %d of %d", saves, p.Done, len(pcm))
+	}
+}
+
+func TestSpeechPieces(t *testing.T) {
+	sec := func(a, b float64) chunk.Span { return chunk.Span{Start: int(a * Rate), End: int(b * Rate)} }
+	got := speechPieces(sec(10, 50), []chunk.Span{sec(2, 5), sec(9, 12), sec(13, 15), sec(40, 49.9), sec(55, 60)})
+	// Clamped to the chunk, joined across the 1 s pause, split at the long one.
+	want := []chunk.Span{sec(10, 15.25), sec(39.75, 50)}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("pieces %v, want %v", got, want)
+	}
+	if p := speechPieces(sec(20, 30), []chunk.Span{sec(1, 5)}); len(p) != 0 {
+		t.Fatalf("pieces %v in silence", p)
 	}
 }
