@@ -86,6 +86,24 @@ The guard, measured alone (silences sent, engine 0.6.0, Vulkan): Parakeet on `am
 - **Custom vocabulary.** Parakeet takes the user's terms; the Cohere 2 port takes neither terms nor a prompt, so names and jargon can't be taught.
 - **Languages:** 14 (German and English included) against 25.
 
+### Making Nano the default: what flit would need (2026-12-30)
+
+Read in the code and measured with engine 0.6.0, Vulkan, silence skipping and the loop guard; not built.
+
+- **Loops:** the 19 meetings pass without one. Only `notsofar-32048-room` changed through the guard.
+- **Language hint: leave it out.** Parakeet ignores the meeting language (same WER with the right hint, the wrong one or none on 4 meetings). Nano follows it: English audio marked German got worse, German audio marked English didn't. Without a hint (`language` empty) Nano was as good as with the right one on all 19 meetings.
+
+| WER Them | right hint | wrong hint | no hint |
+|---|---:|---:|---:|
+| Nano, `ami-IS1009a-5min` (en) | 13.3% | 37.2% | 13.3% |
+| Nano, `notsofar-32100` (en) | 35.0% | 38.5% | 35.0% |
+| Nano, `de-synth-4spk` (de) | 6.4% | 6.4% | 6.4% |
+
+- **Names and vocabulary.** 148 occurrences of proper names in 13 English meetings: Parakeet writes 76 correctly, Parakeet given exactly these names as vocabulary 82, Nano without any 81. Most misses are overlapping speech, not spelling. Mostly common English names; German and unusual names are not covered.
+- flit itself passes little vocabulary: `Config.Vocabulary` has no setting in the window. In practice it is the user's first and last name and, with voice recognition on, the known people (`App.vocabulary`). Downstream only the `@you` marks in summaries need the name spelled exactly (`mentionsAny`, `internal/summary/cues.go`).
+- **Word times** are there and good enough for speaker labels (97.4 / 100 / 94.9 / 99.3% of words right by group, Parakeet 97.6 / 100 / 95.0 / 99.1%).
+- **Gaps in the code:** the worker drops the engine's "output truncated" status when there is partial text (`worker_windows.go`, `Transcribe`), so a loop the guard doesn't recognise would lose the rest of the piece silently; `live.json` compares `Meta.Model`, which is empty for "the default", so a recording half done before the default changes would mix two models.
+
 ### Limits of this measurement
 
 The German set is read audiobook speech, which any of these models may have seen in training. There are no real German meetings with references, no mixed German/English, and vocabulary boosting wasn't part of the comparison.
