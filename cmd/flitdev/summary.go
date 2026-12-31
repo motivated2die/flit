@@ -213,7 +213,7 @@ func summaryInput(sessionDir, meetingDir, notesFile string) (summary.Input, stri
 		if err != nil {
 			return in, "", err
 		}
-		in = summary.Input{Title: s.Meta.Title, Segments: segs, Names: s.Names(), Notes: d, Language: s.Meta.Language}
+		in = summary.Input{Title: s.Meta.Title, Segments: segs, Names: s.Names(), Notes: d}
 		name = filepath.Base(sessionDir)
 	case meetingDir != "":
 		m, err := eval.Load(meetingDir)

@@ -56,7 +56,7 @@ func setupSpeakerIDTestSession(t *testing.T) *Session {
 	t.Helper()
 	root := t.TempDir()
 	now := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
-	s, err := Create(root, Meta{Language: "de", Started: now})
+	s, err := Create(root, Meta{Started: now})
 	if err != nil {
 		t.Fatal(err)
 	}

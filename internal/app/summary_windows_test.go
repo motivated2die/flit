@@ -109,24 +109,12 @@ func TestSummarySection(t *testing.T) {
 	}
 }
 
-// The user's name joins the speech model's vocabulary, once.
-func TestVocabularyHasYourName(t *testing.T) {
+// The user's own name is spelt right in transcripts.
+func TestKnownNamesHasYourName(t *testing.T) {
 	a := testApp(t)
-	a.cfg.Vocabulary = []string{"flit", "Haisch"}
-	a.cfg.YourName = "Moritz  Haisch"
-	got := strings.Join(a.vocabulary(), ",")
-	if got != "flit,Haisch,Moritz" {
-		t.Errorf("vocabulary %q", got)
-	}
-	if len(a.cfg.Vocabulary) != 2 {
-		t.Error("the setting itself changed")
-	}
-
-	// Split FirstName and LastName inject separately as well.
-	a.setName("Ada", "Lovelace")
-	got = strings.Join(a.vocabulary(), ",")
-	if got != "flit,Haisch,Ada,Lovelace" {
-		t.Errorf("split name vocabulary %q", got)
+	a.cfg.FirstName, a.cfg.LastName = "Moritz", "Haisch"
+	if got := strings.Join(a.knownNames(), ","); got != "Moritz,Haisch" {
+		t.Errorf("names %q", got)
 	}
 }
 
@@ -198,23 +186,23 @@ func TestDebugLinesActiveTaskModel(t *testing.T) {
 	a := testApp(t)
 	// Idle: ASR model.
 	lines := a.debugLines()
-	if !strings.Contains(lines[0], "Parakeet") {
+	if !strings.Contains(lines[0], "Nano") {
 		t.Fatalf("idle debugLines=%q", lines)
 	}
-	// Finding speakers: Sortformer diarization model.
+	// Finding speakers: the diarization model.
 	a.finding = a.sessions[0]
 	a.dbg.at = time.Time{}
 	lines = a.debugLines()
-	if !strings.Contains(lines[0], "Sortformer") {
+	if !strings.Contains(lines[0], "Nemotron") {
 		t.Fatalf("finding speakers debugLines=%q", lines)
 	}
 	a.finding = nil
-	// Transcribing in speaker stage (>= 80% with speakers on): Sortformer.
+	// Transcribing in speaker stage (>= 80% with speakers on): the same.
 	a.working = a.sessions[0]
 	a.progress = 0.80
 	a.dbg.at = time.Time{}
 	lines = a.debugLines()
-	if !strings.Contains(lines[0], "Sortformer") {
+	if !strings.Contains(lines[0], "Nemotron") {
 		t.Fatalf("diarization stage debugLines=%q", lines)
 	}
 	a.working = nil

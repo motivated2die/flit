@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/motivated2die/flit/internal/llm"
 	"github.com/motivated2die/flit/internal/notes"
+	"github.com/motivated2die/flit/internal/transcript"
 )
 
 // Model is what the pipeline needs of a language model server.
@@ -368,9 +370,28 @@ const askWhole = 5000
 func estimate(ts []Turn) int {
 	n := 0
 	for _, t := range ts {
-		n += len([]rune(t.Who)) + len([]rune(t.Text)) + 4
+		n += tokenTenths(t.Who) + tokenTenths(t.Text) + 12
 	}
-	return n * 10 / 33
+	return n / 10
+}
+
+// tokenTenths is about how many tenths of a token a text is. The candidate
+// models were measured at ~3.3 characters a token for German and English;
+// other scripts need more, and are guessed on the high side, since a prompt
+// too long for the context fails.
+func tokenTenths(s string) int {
+	n := 0
+	for _, r := range s {
+		switch {
+		case r < 0x250:
+			n += 3
+		case transcript.Spaceless(r) || unicode.Is(unicode.Hangul, r):
+			n += 10
+		default: // Greek, Arabic, Vietnamese letters
+			n += 7
+		}
+	}
+	return n
 }
 
 // plainText is turns [from, to) without cue marks.
@@ -553,7 +574,13 @@ func findQuote(ts []Turn, s Section, quote string) time.Duration {
 	return -1
 }
 
-func normWords(s string) []string { return strings.FieldsFunc(strings.ToLower(s), notLetterOrDigit) }
+func normWords(s string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), notLetterOrDigit) {
+		out = append(out, transcript.Words(w)...)
+	}
+	return out
+}
 
 // text is a section's items as the writer reads them: grouped under
 // plain headings (per-line labels like "Decided:" were copied into the
@@ -596,4 +623,4 @@ func (it Items) text(i int, s Section) string {
 
 // meaningful is an item's text worth keeping: three words or more ("Them
 // 1." came back as a decision).
-func meaningful(s string) bool { return len(strings.Fields(s)) >= 3 }
+func meaningful(s string) bool { return len(transcript.Words(s)) >= 3 }

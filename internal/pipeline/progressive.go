@@ -119,11 +119,13 @@ func (p *Progressive) Step(ctx context.Context, e Engine, src Source, final bool
 				return chunks, err
 			}
 			if hasSpeech(s, speech) {
-				segs, err := e.Transcribe(ctx, win[s.Start:s.End], opt)
-				if err != nil {
-					return chunks, fmt.Errorf("chunk at %s: %w", at(int(base)+s.Start), err)
+				for _, pc := range speechPieces(s, speech) {
+					segs, err := transcribePiece(ctx, e, win[pc.Start:pc.End], opt, loopSplits)
+					if err != nil {
+						return chunks, fmt.Errorf("chunk at %s: %w", at(int(base)+pc.Start), err)
+					}
+					p.Segments = append(p.Segments, Shift(segs, p.Track, at(int(base)+pc.Start))...)
 				}
-				p.Segments = append(p.Segments, Shift(segs, p.Track, at(int(base)+s.Start))...)
 				chunks++
 			}
 			p.Done = base + int64(s.End)

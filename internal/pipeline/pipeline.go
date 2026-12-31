@@ -58,8 +58,13 @@ func Turns(turns []SpeakerTurn) []transcript.Turn {
 
 // Options for an ASR run.
 type Options struct {
-	Language   string   `json:"language,omitempty"`
-	Vocabulary []string `json:"vocabulary,omitempty"`
+	// Language is a hint for the model; flit leaves it empty: the model
+	// hears the language itself, and follows a wrong hint into nonsense
+	// (docs/research/models.md).
+	Language string `json:"language,omitempty"`
+	// Names are names to spell right in the transcript (transcript.FixNames;
+	// not sent to the engine).
+	Names []string `json:"-"`
 	// Speakers asks the session job to tell the speakers on the meeting's
 	// track apart (not sent to the engine).
 	Speakers bool `json:"-"`
@@ -70,6 +75,9 @@ type Segment struct {
 	T0, T1 int64
 	Text   string
 	Words  []Word
+	// Cut: the model stopped before the audio's end (its output limit, which
+	// it only reaches by repeating itself).
+	Cut bool `json:",omitempty"`
 }
 
 // Word is a word with times in milliseconds.
@@ -102,11 +110,37 @@ func hasSpeech(s chunk.Span, speech []chunk.Span) bool {
 	return false
 }
 
+// Only a chunk's stretches of speech go to the model, since models may write
+// text into silence: silences this long are left out, and this much audio is
+// kept around speech.
+const (
+	skipGap = 2 * Rate
+	skipPad = Rate / 4
+)
+
+// speechPieces returns the stretches of s that hold speech, padded, joined
+// across silences shorter than skipGap.
+func speechPieces(s chunk.Span, speech []chunk.Span) []chunk.Span {
+	var out []chunk.Span
+	for _, sp := range speech {
+		if sp.Start >= s.End || sp.End <= s.Start {
+			continue
+		}
+		p := chunk.Span{Start: max(s.Start, sp.Start-skipPad), End: min(s.End, sp.End+skipPad)}
+		if n := len(out); n > 0 && p.Start-out[n-1].End < skipGap {
+			out[n-1].End = max(out[n-1].End, p.End)
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 func at(sample int) time.Duration { return time.Duration(sample) * time.Second / Rate }
 
 // Shift converts engine segments of a chunk starting at offset into
 // transcript segments, dropping empty ones. Segments with word times are
-// split where the speaker pauses (see Split): engines such as Parakeet
+// split where the speaker pauses (see Split): speech models
 // return one segment per chunk, far too coarse for a transcript.
 func Shift(segs []Segment, track transcript.Track, offset time.Duration) []transcript.Segment {
 	ms := func(v int64) time.Duration { return offset + time.Duration(v)*time.Millisecond }
@@ -147,7 +181,7 @@ func Split(s Segment) []Segment {
 		if i > 0 {
 			prev := s.Words[i-1]
 			gap := w.T0 - prev.T1
-			sentenceEnd := strings.ContainsAny(lastRune(prev.Text), ".?!")
+			sentenceEnd := strings.ContainsAny(lastRune(prev.Text), ".?!。？！؟;")
 			if gap >= splitPause || (sentenceEnd && (gap >= sentencePause || w.T0-cur.T0 >= maxSegment)) {
 				out = append(out, cur)
 				cur = Segment{T0: w.T0}
@@ -155,11 +189,7 @@ func Split(s Segment) []Segment {
 		}
 		cur.Words = append(cur.Words, w)
 		cur.T1 = w.T1
-		if cur.Text == "" {
-			cur.Text = strings.TrimSpace(w.Text)
-		} else {
-			cur.Text += " " + strings.TrimSpace(w.Text)
-		}
+		cur.Text = transcript.Join(cur.Text, strings.TrimSpace(w.Text))
 	}
 	return append(out, cur)
 }

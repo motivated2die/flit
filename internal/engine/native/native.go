@@ -23,15 +23,15 @@ import (
 
 // The pinned transcribe.cpp release.
 const (
-	Version      = "0.4.2"
-	BundleName   = "transcribe-native-0.4.2-windows-x86_64-cpu-vulkan.tar.gz"
-	BundleURL    = "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.4.2/" + BundleName
-	BundleSHA256 = "6094102cf57b404b050707ceb258b12ce647b92e801b5d46077214e5b030c8aa"
-	BundleSize   = 18052817
+	Version      = "0.6.0"
+	BundleName   = "transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz"
+	BundleURL    = "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/" + BundleName
+	BundleSHA256 = "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f"
+	BundleSize   = 18044508
 	// HeaderHash is transcribe.h's ABI digest the Go binding was written
 	// against (internal/engine/tcpp). A bundle whose contract.json names
 	// another hash is refused.
-	HeaderHash = "f99ad4169374b8f3"
+	HeaderHash = "bbf5386cbd965136"
 )
 
 // Kept lists which files of the bundle flit ships: the core and the CPU

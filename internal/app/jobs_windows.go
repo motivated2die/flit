@@ -19,6 +19,7 @@ import (
 	"github.com/motivated2die/flit/internal/pipeline"
 	"github.com/motivated2die/flit/internal/session"
 	"github.com/motivated2die/flit/internal/speakerid"
+	"github.com/motivated2die/flit/internal/transcript"
 )
 
 // jobs transcribes sessions one after another on its own goroutine (the
@@ -111,12 +112,12 @@ func (j *jobs) enqueue(jb job) {
 	}
 }
 
-// prepare downloads the current language's model (and optional backends
+// prepare downloads the models (and optional backends
 // when enabled) in the background, so the first meeting doesn't wait.
 func (j *jobs) prepare() {
-	lang, model, speakers, wantVK, wantVoices := j.a.cfg.Language, j.a.cfg.Model, j.a.cfg.Speakers, j.a.wantVulkan(), j.a.cfg.SpeakerVoices
+	speakers, wantVK, wantVoices := j.a.cfg.Speakers, j.a.wantVulkan(), j.a.cfg.SpeakerVoices
 	go func() {
-		if _, _, _, _, err := j.models(lang, model, speakers, wantVK, wantVoices); err != nil && j.ctx.Err() == nil {
+		if _, _, _, _, err := j.models(speakers, wantVK, wantVoices); err != nil && j.ctx.Err() == nil {
 			logx.Printf("model download: %v", err)
 		}
 	}()
@@ -176,7 +177,7 @@ func (j *jobs) run() {
 
 func (j *jobs) transcribe(s *session.Session) error {
 	speakers, wantVoices := j.a.cfg.Speakers, j.a.cfg.SpeakerVoices
-	asr, vad, diar, spkID, err := j.models(s.Meta.Language, s.Meta.Model, speakers, j.gpuFinal.Load(), wantVoices)
+	asr, vad, diar, spkID, err := j.models(speakers, j.gpuFinal.Load(), wantVoices)
 	if err != nil {
 		return err
 	}
@@ -184,7 +185,7 @@ func (j *jobs) transcribe(s *session.Session) error {
 	if err != nil {
 		return err
 	}
-	opt := pipeline.Options{Language: s.Meta.Language, Vocabulary: j.a.vocabulary(), Speakers: diar.ID != ""}
+	opt := pipeline.Options{Names: j.a.knownNames(), Speakers: diar.ID != ""}
 	start := time.Now()
 	last := time.Time{}
 	err = s.Transcribe(j.ctx, sup, opt, "", func(p float64) {
@@ -206,7 +207,7 @@ func (j *jobs) transcribe(s *session.Session) error {
 // findSpeakers tells the speakers of a transcribed session apart again.
 func (j *jobs) findSpeakers(s *session.Session) error {
 	wantVoices := j.a.cfg.SpeakerVoices
-	asr, vad, diar, spkID, err := j.models(s.Meta.Language, s.Meta.Model, true, j.gpuFinal.Load(), wantVoices)
+	asr, vad, diar, spkID, err := j.models(true, j.gpuFinal.Load(), wantVoices)
 	if err != nil {
 		return err
 	}
@@ -232,7 +233,7 @@ func (j *jobs) matchOneSession(s *session.Session) error {
 	if s == nil {
 		return nil
 	}
-	asr, vad, diar, spkID, err := j.models(s.Meta.Language, s.Meta.Model, false, j.gpuFinal.Load(), true)
+	asr, vad, diar, spkID, err := j.models(false, j.gpuFinal.Load(), true)
 	if err != nil {
 		return err
 	}
@@ -247,8 +248,7 @@ func (j *jobs) matchOneSession(s *session.Session) error {
 }
 
 func (j *jobs) matchAllSessions() ([]*session.Session, error) {
-	lang, model := j.a.cfg.Language, j.a.cfg.Model
-	asr, vad, diar, spkID, err := j.models(lang, model, false, j.gpuFinal.Load(), true)
+	asr, vad, diar, spkID, err := j.models(false, j.gpuFinal.Load(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -299,29 +299,24 @@ func (j *jobs) runVoiceMatch(s *session.Session, sup *engine.Supervisor, spkID m
 	return err
 }
 
-// models makes sure the ASR model for lang (or the chosen one), the VAD
+// models makes sure the ASR model, the VAD
 // model, with speakers the diarization model, with wantVulkan the Vulkan
 // engine module, and with wantVoices the sherpa-onnx speaker embedding runtime
 // and model are on disk, downloading them with progress in the tray.
 // Failed optional downloads are non-fatal.
-func (j *jobs) models(lang, chosen string, speakers, wantVulkan, wantVoices bool) (asr, vad, diar, spkID models.Model, err error) {
-	asr, ok := models.ByID(chosen)
-	if chosen == "" || !ok {
-		if asr, ok = models.Default(models.RoleASR, lang); !ok {
-			return asr, vad, diar, spkID, fmt.Errorf("no speech model for %q", lang)
-		}
-	}
-	vad, _ = models.Default(models.RoleVAD, "")
+func (j *jobs) models(speakers, wantVulkan, wantVoices bool) (asr, vad, diar, spkID models.Model, err error) {
+	asr, _ = models.Default(models.RoleASR)
+	vad, _ = models.Default(models.RoleVAD)
 	need := []models.Model{vad, asr}
 	diarIdx, spkIdx := -1, -1
 	if speakers {
-		if d, ok := models.Default(models.RoleDiarize, ""); ok {
+		if d, ok := models.Default(models.RoleDiarize); ok {
 			diarIdx = len(need)
 			need = append(need, d)
 		}
 	}
 	if wantVoices {
-		if m, ok := models.Default(models.RoleSpeakerID, ""); ok {
+		if m, ok := models.Default(models.RoleSpeakerID); ok {
 			spkIdx = len(need)
 			need = append(need, m)
 		}
@@ -574,4 +569,5 @@ func (a *App) onTranscribed(s *session.Session, err error) {
 	a.refresh()
 }
 
-func countWordsIn(text string) int { return len(strings.Fields(text)) }
+// countWordsIn counts words, for Chinese and Japanese characters.
+func countWordsIn(text string) int { return len(transcript.Words(text)) }

@@ -1,6 +1,6 @@
 # 0006: Speakers with Sortformer, renamed by the user
 
-- **Status:** accepted
+- **Status:** accepted; its model (Sortformer) superseded by [0017](0017-nemotron-speakers-keep-parakeet.md)
 - **Date:** 2026-11-21
 
 ## Context

@@ -55,7 +55,7 @@ The tray process never holds a model (as with transcription). The LLM process st
 - **Progress** (2026-11-22): while it runs, the page's Summary section and Home show the card a transcription uses (`ui.ProgressCard`: its background fills from the left), titled "Writing the summary" / "Summarising <recording>", with the step and where the model runs under it ("Answering your questions: 2 of 3 · Qwen3.5 4B on the processor", "Reading the transcript: part 2 of 4", "Writing the summary"; the download's MB the first time) and the share done on the right; Cancel sits in the caption row; the sidebar's status reads "Summarising 42%". The share is not per step: every call's prompt and answer are **streamed** (`llm.Request.OnProgress`: llama-server's `prompt_progress` while it reads, its token count while it writes), and `summary` plans the calls up front and weighs each by the tokens it reads plus ten times those it writes (writing a token costs about ten reads on a CPU), so the bar moves evenly through each call. Measured on the interview with the 4B: the questions ended at 10%, 22% and 35% of the bar after 11%, 23% and 35% of the time.
 - **Meters**: the sidebar's debug lines and core squares follow llama-server while it runs, as they follow the speech worker while transcribing, plus a GPU square when it runs on the graphics processor ([design.md](../design.md)); the Debug page gets a "Summary model" card.
 - A recording that starts **stops a running summary** (nothing heavy during a call); its page says to write it again afterwards.
-- Settings → Summaries: **Your name** (also added to the speech vocabulary), the model chosen for the PC, "Use the graphics processor".
+- Settings → Summaries: **Your name** (also spelled right in transcripts), the model chosen for the PC, "Use the graphics processor".
 - The model: Qwen3.5 4B on PCs with 13 GiB of Windows-visible physical memory or more (covering 16 GB laptops with 1–2 GiB iGPU UMA carve-outs), Qwen3.5 2B below ([why](../research/summary-experiments.md#choice)).
 - The log gets counts and times, never text: `summary of …: qwen3.5-4b, single on cpu, 4484 tokens read in 25 s, …`.
 
@@ -93,13 +93,13 @@ Like transcript text, notes and summaries never go into `debug.log`: the log get
 ## UI
 
 - **Recording page**: a Notes section (editor; during the recording too, with a small "typing at 12:40" hint), then a Summary section: empty with "Write summary" and the expected time; while running, progress and Cancel; when done, the summary in the same editor, with Copy (Markdown, plain text) and Write again. Items with a time link to the player.
-- **Settings → Summaries**: your name (also used for the speech model's vocabulary and as "Me"); the model ("Lighter (recommended)" / "Better, slower", each with size and measured minutes per hour of meeting); "Use the graphics processor" (Auto / Off); "Use another local server" (advanced).
+- **Settings → Summaries**: your name (also spelled right in transcripts, and used as "Me"); the model ("Lighter (recommended)" / "Better, slower", each with size and measured minutes per hour of meeting); "Use the graphics processor" (Auto / Off); "Use another local server" (advanced).
 - **Without a model**: "Copy transcript with summary prompt" puts the compact transcript, the user's notes and the prompt on the clipboard.
 
 ## Phases
 
 1. **Notes editor** (`internal/notes`, the widget, autosave, copy/paste, `@flit` mentions, typing times). **Done** (2026-11-22).
-2. **Your name** in Settings, into the speech vocabulary and "Me"'s label; "Copy transcript with summary prompt".
+2. **Your name** in Settings, spelled right in transcripts and used as "Me"'s label; "Copy transcript with summary prompt".
 3. **`internal/llm`**: hardware read, supervisor, client, speed check, against a fake server in tests and the real llama-server in a dev command.
 4. **`internal/summary`** approach C (and A as its one-section case), `flitdev notes-eval` on AMI IS1009a–d; pick the default model and section size from the numbers.
 5. **Summary UI**, Settings → Summaries.

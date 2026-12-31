@@ -27,7 +27,6 @@ func runRecord(args []string) int {
 	fs := flag.NewFlagSet("record", flag.ContinueOnError)
 	seconds := fs.Int("seconds", 30, "how long to record (Ctrl+C stops earlier)")
 	pid := fs.Uint("pid", 0, "record this process tree instead of all audio")
-	lang := fs.String("lang", "", "meeting language (default from config)")
 	modelID := fs.String("model", "", "ASR model id")
 	modelsFlag := fs.String("models", "", "models folder (default: the data folder's models)")
 	if err := fs.Parse(args); err != nil {
@@ -35,9 +34,6 @@ func runRecord(args []string) int {
 	}
 	dataDir := config.Dir()
 	cfg, _ := config.Load(dataDir)
-	if *lang == "" {
-		*lang = cfg.Language
-	}
 	mdir := *modelsFlag
 	if mdir == "" {
 		mdir = modelsDir(dataDir)
@@ -49,7 +45,7 @@ func runRecord(args []string) int {
 	if *pid != 0 {
 		them = capture.Source{Kind: capture.Process, PID: uint32(*pid)}
 	}
-	s, err := session.Create(dataDir, session.Meta{Language: *lang, Model: *modelID, Title: "Test recording"})
+	s, err := session.Create(dataDir, session.Meta{Title: "Test recording"})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -76,9 +72,9 @@ func runRecord(args []string) int {
 
 	asr, ok := models.ByID(*modelID)
 	if !ok {
-		asr, _ = models.Default(models.RoleASR, *lang)
+		asr, _ = models.Default(models.RoleASR)
 	}
-	vad, _ := models.Default(models.RoleVAD, "")
+	vad, _ := models.Default(models.RoleVAD)
 	for _, m := range []models.Model{asr, vad} {
 		if err := ensureModel(context.Background(), m, mdir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -94,7 +90,7 @@ func runRecord(args []string) int {
 	sup := &engine.Supervisor{Command: engine.WorkerCommand(exe), Spec: engine.LoadSpec{EngineDir: engineDir, ASRModel: asr.Path(mdir), VADModel: vad.Path(mdir), CPUOnly: true}}
 	defer sup.Close()
 	start := time.Now()
-	err = s.Transcribe(context.Background(), sup, pipeline.Options{Language: *lang, Vocabulary: cfg.Vocabulary}, "", func(p float64) {
+	err = s.Transcribe(context.Background(), sup, pipeline.Options{Names: cfg.NameParts()}, "", func(p float64) {
 		fmt.Fprintf(os.Stderr, "\rtranscribing %3.0f%%", p*100)
 	})
 	fmt.Fprintf(os.Stderr, "\ntranscribed in %.1f s\n", time.Since(start).Seconds())

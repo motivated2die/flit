@@ -87,6 +87,28 @@ Survey of open-weight models beyond Sortformer 4spk v2.1 and their fit with flit
 | **Pyannote `community-1` (v4.0) / DiariZen / Senko** | **Unlimited** | Top accuracy (DiariZen: 80%-pruned WavLM-Large + Conformer + VBx; Pyannote 4.0: exclusive single-speaker mode) or speed (Senko: optimized 3D-Speaker). | MIT / Apache-2.0 (Pyannote gated) | Poor fit to ship: orchestration relies on Python/PyTorch + SciPy/VBx/HDBSCAN; no GGML/`transcribe.cpp` ports. |
 | **Ultra-Sortformer** *(community 5–8 spk fine-tunes)* | 5–8 | SVD-widened Sortformer v2.1 heads. | NVIDIA Open Model | Superseded by official Nemotron 3 Diarization. |
 
+### Nemotron 3 Diarization, measured (2026-12-30)
+
+transcribe.cpp 0.6.0 ships it (PR #175 merged 2026-12-07). It runs through the same DIARIZE calls; flit's binding only needed the model's own run extension (`internal/engine/tcpp/diarize_windows.go`). Same 19 meetings as in [models.md](models.md#cohere-transcribe-2-measured-2026-12-30), offline preset, Vulkan, DER without collar and with overlap:
+
+| Meetings | People on the track | DER Sortformer → Nemotron 3 | of which confusion | Words with the right speaker² |
+|---|---:|---:|---:|---:|
+| AMI (3) | 3 | 26.0 → **22.8%** | 3.1 → 1.6% | 96.6 → 97.4% |
+| German synthetic (4) | 3, 3, 3, 7 | 31.3 → **13.5%** | 14.7 → 0.0% | 79.2 → 100.0% |
+| NOTSOFAR headset mix (6) | 5-7 | 37.0 → **17.8%** | 20.1 → 3.3% | 75.9 → 94.9% |
+| NOTSOFAR room microphone (6) | 5-7 | 38.5 → **18.0%** | 23.6 → 1.8% | 76.2 → 99.3% |
+| All | | lower in 19 of 19 | | 83.8 → **97.5%** |
+
+² Sortformer's column uses Cohere 2B's words, Nemotron's uses Nano's; with Parakeet's words Nemotron gets the same within 0.3 points.
+
+- It also fixes both known Sortformer mistakes: the German speaker split in two (88.9 → 100% on `de-synth-4spk`) and the two AMI people merged into one (78.2 → 98.3% on `ami-IS1009a-5min`).
+- **Speaker count** after cleanup was right in 15 of 19; the others were off by one.
+- **Weakest:** `notsofar-32185` (6 people), 83.5% of words, two people merged; the same meeting through the room microphone was 100%.
+- **Cost:** 109 MB instead of 139 MB; 32× real time on CPU against 20× (Balanced, median of 3).
+- **Limits:** 8 speakers. No real German meeting measured. License OpenMDW-1.1 (permissive; ship a copy of the license).
+
+Other releases since the November survey: **dots.scribe-mini** (Dec 2026, Apache-2.0) and **MOSS-Transcribe-Diarize** (0.9B) transcribe and label speakers in one model. dots.scribe is Chinese and English only and has no transcribe.cpp port. MOSS has one, documented for English and Chinese, while its current model card claims 50+ languages; German is untested here. Either would replace the speech model as well as the speaker step. For more than 8 people the choice is still a clustering pipeline (pyannote community-1, sherpa-onnx), i.e. a second runtime.
+
 ### Diarizing the microphone track (2026-11-25)
 
 In-person meetings recorded through the PC's microphone have no `them` speech, and hybrid calls can have several people sharing one room mic. Treating `me` unconditionally as one `"Me"` speaker collapses everyone in the room into one label.
@@ -104,7 +126,7 @@ Design (implemented in `internal/transcript`, `internal/session`, `internal/app`
 ### Next steps
 
 1. Measure on real meetings (DER needs a reference: label who spoke when by hand for 10–15 minutes of two or three meetings), including in-person and hybrid mic-track recordings to tune the 20% threshold.
-2. Adopt **Nemotron 3 Diarization** (8 speakers) once `handy-computer/transcribe.cpp` PR `#175` lands in a release.
+2. Adopt **Nemotron 3 Diarization** (8 speakers): measured, proposed in [ADR 0017](../decisions/0017-nemotron-speakers-keep-parakeet.md).
 3. If splits are common: speaker embeddings to merge labels that are one voice (an ECAPA-TDNN speaker-embedding role in `transcribe.cpp`), comparing each label's best stretches. The same embeddings would also recognise people across recordings: [speaker-identity.md](speaker-identity.md).
 
 ### Alternatives (recorded, not planned)

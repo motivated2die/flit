@@ -32,15 +32,15 @@ func writeWAV(t *testing.T, path string, seconds float64, value float32) {
 func TestCreateListLoad(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Date(2026, 11, 21, 14, 2, 0, 0, time.Local)
-	a, err := Create(dir, Meta{Provider: "teams", Language: "de", Started: at})
+	a, err := Create(dir, Meta{Provider: "teams", Started: at})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := Create(dir, Meta{Provider: "teams", Language: "de", Started: at})
+	b, _ := Create(dir, Meta{Provider: "teams", Started: at})
 	if a.Meta.ID != "2026-11-21_1402_teams" || b.Meta.ID != "2026-11-21_1402_teams_2" || a.Meta.State != Recording {
 		t.Fatalf("ids %q %q, state %s", a.Meta.ID, b.Meta.ID, a.Meta.State)
 	}
-	c, _ := Create(dir, Meta{Language: "en", Started: at.Add(time.Hour)})
+	c, _ := Create(dir, Meta{Started: at.Add(time.Hour)})
 	list := List(dir)
 	if len(list) != 3 || list[0].Meta.ID != c.Meta.ID {
 		t.Fatalf("list %v", list)
@@ -54,7 +54,7 @@ func TestCreateListLoad(t *testing.T) {
 func TestRecover(t *testing.T) {
 	dir := t.TempDir()
 	mk := func(state State, retries int, minutes int) *Session {
-		s, _ := Create(dir, Meta{Language: "de", Started: time.Now().Add(time.Duration(minutes) * time.Minute), State: state, Retries: retries})
+		s, _ := Create(dir, Meta{Started: time.Now().Add(time.Duration(minutes) * time.Minute), State: state, Retries: retries})
 		return s
 	}
 	crashed := mk(Recording, 0, -30)
@@ -96,15 +96,18 @@ func (e engine) Transcribe(_ context.Context, pcm []float32, opt pipeline.Option
 		return nil, errors.New("engine down")
 	}
 	word := "hallo"
+	if opt.Language != "" {
+		return nil, errors.New("flit gives no language hint")
+	}
 	if pcm[0] < 0.15 {
 		word = "servus"
 	}
-	return []pipeline.Segment{{T0: 0, T1: 600, Text: word + " " + opt.Language, Words: []pipeline.Word{{T0: 0, T1: 300, Text: word}, {T0: 300, T1: 600, Text: opt.Language}}}}, nil
+	return []pipeline.Segment{{T0: 0, T1: 600, Text: word + " zusammen", Words: []pipeline.Word{{T0: 0, T1: 300, Text: word}, {T0: 300, T1: 600, Text: "zusammen"}}}}, nil
 }
 
 func TestTranscribe(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := Create(dir, Meta{Provider: "teams", Language: "de", Started: time.Date(2026, 11, 21, 9, 0, 0, 0, time.Local)})
+	s, _ := Create(dir, Meta{Provider: "teams", Started: time.Date(2026, 11, 21, 9, 0, 0, 0, time.Local)})
 	writeWAV(t, s.Path(MeFile), 3, 0.1)
 	writeWAV(t, s.Path(ThemFile), 3, 0.2)
 	var last float64
@@ -118,7 +121,7 @@ func TestTranscribe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Weekly sync · 2026-11-21 09:00", "German", "Me: servus de", "Them: hallo de"} {
+	for _, want := range []string{"Weekly sync · 2026-11-21 09:00", "Me: servus zusammen", "Them: hallo zusammen"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("transcript lacks %q:\n%s", want, text)
 		}
@@ -130,7 +133,7 @@ func TestTranscribe(t *testing.T) {
 
 func TestTranscribeFailureCountsRetry(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := Create(dir, Meta{Language: "en"})
+	s, _ := Create(dir, Meta{})
 	writeWAV(t, s.Path(ThemFile), 2, 0.2)
 	if err := s.Transcribe(context.Background(), engine{fail: true}, pipeline.Options{}, "", nil); err == nil {
 		t.Fatal("no error")
@@ -143,7 +146,7 @@ func TestTranscribeFailureCountsRetry(t *testing.T) {
 
 func TestTranscribeCancelledIsNotAFailure(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := Create(dir, Meta{Language: "en"})
+	s, _ := Create(dir, Meta{})
 	writeWAV(t, s.Path(ThemFile), 2, 0.2)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -175,14 +178,14 @@ func (d diarizing) Diarize(_ context.Context, pcm []float32) ([]pipeline.Speaker
 }
 
 func TestTranscribeWithSpeakersAndNames(t *testing.T) {
-	s, _ := Create(t.TempDir(), Meta{Language: "de"})
+	s, _ := Create(t.TempDir(), Meta{})
 	writeWAV(t, s.Path(MeFile), 3, 0.1)
 	writeWAV(t, s.Path(ThemFile), 3, 0.2)
 	if err := s.Transcribe(context.Background(), diarizing{}, pipeline.Options{Speakers: true}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := s.Transcript(false)
-	if s.Meta.Speakers != 2 || !strings.Contains(text, "Speaker 1: hallo") || !strings.Contains(text, "Speaker 2: de") {
+	if s.Meta.Speakers != 2 || !strings.Contains(text, "Speaker 1: hallo") || !strings.Contains(text, "Speaker 2: zusammen") {
 		t.Fatalf("speakers %d:\n%s", s.Meta.Speakers, text)
 	}
 	// Named: the formatted transcripts change, transcript.json doesn't.
@@ -191,7 +194,7 @@ func TestTranscribeWithSpeakersAndNames(t *testing.T) {
 	}
 	text, _ = s.Transcript(false)
 	md, _ := s.Transcript(true)
-	if !strings.Contains(text, "Moritz: servus") || !strings.Contains(text, "Anna: de") || !strings.Contains(md, "**Anna**") {
+	if !strings.Contains(text, "Moritz: servus") || !strings.Contains(text, "Anna: zusammen") || !strings.Contains(md, "**Anna**") {
 		t.Fatalf("names:\n%s\n%s", text, md)
 	}
 	if l, _ := Load(s.Dir); l.Names().Speakers[2] != "Anna" {
@@ -199,7 +202,7 @@ func TestTranscribeWithSpeakersAndNames(t *testing.T) {
 	}
 	// Two speakers with one name read as one person.
 	s.SetNames(transcript.Names{Speakers: map[int]string{1: "Anna", 2: "Anna"}})
-	if text, _ = s.Transcript(false); !strings.Contains(text, "Anna: hallo de") {
+	if text, _ = s.Transcript(false); !strings.Contains(text, "Anna: hallo zusammen") {
 		t.Fatalf("merged:\n%s", text)
 	}
 	// Found again (one voice now): numbers are reset, names with them.
@@ -207,25 +210,25 @@ func TestTranscribeWithSpeakersAndNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ = s.Transcript(false)
-	if s.Meta.Speakers != 0 || !strings.Contains(text, "Them: hallo de") || len(s.Names().Speakers) != 0 {
+	if s.Meta.Speakers != 0 || !strings.Contains(text, "Them: hallo zusammen") || len(s.Names().Speakers) != 0 {
 		t.Fatalf("speakers %d, names %+v:\n%s", s.Meta.Speakers, s.Names(), text)
 	}
 }
 
 func TestSpeakersFailureKeepsTranscript(t *testing.T) {
-	s, _ := Create(t.TempDir(), Meta{Language: "de"})
+	s, _ := Create(t.TempDir(), Meta{})
 	writeWAV(t, s.Path(ThemFile), 3, 0.2)
 	if err := s.Transcribe(context.Background(), diarizing{fail: true}, pipeline.Options{Speakers: true}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := s.Transcript(false)
-	if s.Meta.State != Ready || !strings.Contains(s.Meta.SpeakersError, "no model") || !strings.Contains(text, "Them: hallo de") {
+	if s.Meta.State != Ready || !strings.Contains(s.Meta.SpeakersError, "no model") || !strings.Contains(text, "Them: hallo zusammen") {
 		t.Fatalf("%+v\n%s", s.Meta, text)
 	}
 }
 
 func TestSetTitleRewritesHeader(t *testing.T) {
-	s, _ := Create(t.TempDir(), Meta{Provider: "teams", Language: "de"})
+	s, _ := Create(t.TempDir(), Meta{Provider: "teams"})
 	writeWAV(t, s.Path(ThemFile), 3, 0.2)
 	if err := s.Transcribe(context.Background(), engine{}, pipeline.Options{}, "", nil); err != nil {
 		t.Fatal(err)
@@ -256,7 +259,7 @@ func (c countingEngine) Transcribe(ctx context.Context, pcm []float32, opt pipel
 func TestLiveThenFinalEqualsFinalOnly(t *testing.T) {
 	dir := t.TempDir()
 	mk := func() *Session {
-		s, _ := Create(dir, Meta{Language: "de"})
+		s, _ := Create(dir, Meta{})
 		writeWAV(t, s.Path(MeFile), 100, 0.1)
 		writeWAV(t, s.Path(ThemFile), 100, 0.2)
 		return s
@@ -301,29 +304,12 @@ func TestLiveThenFinalEqualsFinalOnly(t *testing.T) {
 	}
 }
 
-func TestLiveStateForAnotherLanguageIsDropped(t *testing.T) {
-	s, _ := Create(t.TempDir(), Meta{Language: "de"})
-	writeWAV(t, s.Path(MeFile), 100, 0.1)
-	n := 0
-	s.TranscribeLive(context.Background(), countingEngine{chunks: &n}, pipeline.Options{})
-	// The language was changed before the end: everything in English.
-	n = 0
-	s.Transcribe(context.Background(), countingEngine{chunks: &n}, pipeline.Options{Language: "en"}, "", nil)
-	if n != 3 {
-		t.Fatalf("%d chunks, want all 3 again", n)
-	}
-	text, _ := s.Transcript(false)
-	if strings.Contains(text, " de") {
-		t.Fatalf("German chunks kept:\n%s", text)
-	}
-}
-
 func TestM4ALiveTranscribeAndCrashRecover(t *testing.T) {
 	if !m4a.Available() {
 		t.Skip("Media Foundation AAC unavailable")
 	}
 	dir := t.TempDir()
-	s, err := Create(dir, Meta{Language: "de"})
+	s, err := Create(dir, Meta{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +349,7 @@ func TestM4ALiveTranscribeAndCrashRecover(t *testing.T) {
 	}
 
 	// Simulate a crash mid-recording with leftover .m4a.aac: Recover must remux to .m4a.
-	crashed, err := Create(dir, Meta{Language: "de", State: Recording})
+	crashed, err := Create(dir, Meta{State: Recording})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +421,7 @@ func (e longSpeechEngine) Diarize(_ context.Context, pcm []float32) ([]pipeline.
 
 func TestTranscribeMicDiarizationInPerson(t *testing.T) {
 	// Pure in-person recording: only me.wav (20 s), two speakers 50/50.
-	s, _ := Create(t.TempDir(), Meta{Language: "de"})
+	s, _ := Create(t.TempDir(), Meta{})
 	writeWAV(t, s.Path(MeFile), 20, 0.1)
 
 	eng := longSpeechEngine{
@@ -493,7 +479,7 @@ func TestTranscribeMicDiarizationSuppressesEchoFirst(t *testing.T) {
 	// Remote call where the second half of me.wav is loudspeaker echo of them.wav.
 	// Even though the diarizer sees a 50/50 split in raw me.wav, echo suppression
 	// removes the echoed words first, leaving only one real speaker on Me.
-	s, _ := Create(t.TempDir(), Meta{Language: "de"})
+	s, _ := Create(t.TempDir(), Meta{})
 	writeWAV(t, s.Path(MeFile), 20, 0.1)
 	writeWAV(t, s.Path(ThemFile), 20, 0.2)
 
@@ -528,7 +514,7 @@ func TestTranscribeMicDiarizationSuppressesEchoFirst(t *testing.T) {
 }
 
 func TestSetTrimNonDestructiveAndReversible(t *testing.T) {
-	s, _ := Create(t.TempDir(), Meta{Language: "de", State: Ready})
+	s, _ := Create(t.TempDir(), Meta{State: Ready})
 	segs := []transcript.Segment{
 		{Track: transcript.Me, Start: 0, End: 5 * time.Second, Text: "Anfang"},
 		{Track: transcript.Them, Speaker: 1, Start: 10 * time.Second, End: 20 * time.Second, Text: "Mitte"},

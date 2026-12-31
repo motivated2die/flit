@@ -350,3 +350,40 @@ func TestMissedInfoCueAndUnanchoredNotes(t *testing.T) {
 		t.Errorf("spellingHint included common word: %q", hint)
 	}
 }
+
+func TestLanguageOfEveryKind(t *testing.T) {
+	for want, text := range map[string]string{
+		"fr": "Nous sommes d'accord avec la déclaration, et il faut que les équipes soient prêtes pour le lancement.",
+		"es": "Creo que el lanzamiento es el martes, pero no sé si los equipos están listos para eso.",
+		"it": "Il lancio è martedì, ma non so se le squadre sono pronte per questo.",
+		"pt": "O lançamento é na terça, mas não sei se as equipes estão prontas para isso.",
+		"nl": "De lancering is op dinsdag, maar ik weet niet of het team er klaar voor is.",
+		"pl": "Myślę, że to jest we wtorek, ale nie wiem, czy zespół jest gotowy na to.",
+		"vi": "Tôi nghĩ là chúng ta sẽ ra mắt vào thứ ba, nhưng không biết đội đã sẵn sàng.",
+		"ja": "リリースは火曜日ですが、チームの準備ができているかわかりません。PowerPointを送ります。",
+		"zh": "我们星期二发布，但是我不知道团队是否准备好了。", "ko": "출시는 화요일이지만 팀이 준비되었는지 모르겠습니다.",
+		"ar": "الإطلاق يوم الثلاثاء لكنني لا أعرف إن كان الفريق جاهزا.", "el": "Η κυκλοφορία είναι την Τρίτη, αλλά δεν ξέρω αν η ομάδα είναι έτοιμη.",
+		"de": "Wir haben das Deployment auf Freitag verschoben, und der Release ist dann auch noch nicht fertig.",
+		"en": "We are going to meet 田中さん on Friday, and that is the plan for the release.",
+	} {
+		if got := Language([]Turn{{Text: text}}, ""); got != want {
+			t.Errorf("%s read as %s", want, got)
+		}
+		if w := wordsFor(want); w.Name == "" || w.Tasks == "" || w.NotDiscussed == "" || want != "en" && w.Name == "English" {
+			t.Errorf("%s: words %+v", want, w)
+		}
+	}
+}
+
+func TestSpacelessText(t *testing.T) {
+	ts := []Turn{{Start: time.Second, Text: "来週の火曜日にリリースします。"}}
+	if at := findQuote(ts, Section{From: 0, To: 1}, "火曜日にリリース"); at != time.Second {
+		t.Errorf("quote at %v", at)
+	}
+	if !meaningful("予算を承認") || meaningful("はい") {
+		t.Error("meaningful")
+	}
+	if n := estimate(ts); n < 12 || n > 25 {
+		t.Errorf("%d tokens", n)
+	}
+}

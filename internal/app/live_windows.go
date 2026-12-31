@@ -131,7 +131,7 @@ func (a *App) startLive(s *session.Session) {
 	if !a.cfg.LiveTranscribe || a.live != nil || a.jobs == nil {
 		return
 	}
-	asr, vad, ok := a.localModels(s.Meta.Language, s.Meta.Model)
+	asr, vad, ok := a.localModels()
 	if !ok {
 		logx.Printf("live transcription: the models aren't downloaded yet")
 		return
@@ -160,7 +160,7 @@ func (a *App) startLive(s *session.Session) {
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &liveJob{sess: s, cancel: cancel, done: make(chan struct{}), sup: sup, asr: asr, vad: vad, threads: capThreads(percent)}
 	a.live = job
-	opt := pipeline.Options{Language: s.Meta.Language, Vocabulary: a.vocabulary()}
+	opt := pipeline.Options{}
 	if useGPU {
 		logx.Printf("live transcription: on the graphics processor (CPU cap %d%%, %d thread(s))", percent, capThreads(percent))
 	} else {
@@ -224,15 +224,10 @@ func (a *App) stopLiveNow() {
 	}
 }
 
-// localModels are the session's models if both are on disk.
-func (a *App) localModels(lang, chosen string) (asr, vad models.Model, ok bool) {
-	asr, found := models.ByID(chosen)
-	if chosen == "" || !found {
-		if asr, found = models.Default(models.RoleASR, lang); !found {
-			return asr, vad, false
-		}
-	}
-	vad, _ = models.Default(models.RoleVAD, "")
+// localModels are the speech and voice activity models if both are on disk.
+func (a *App) localModels() (asr, vad models.Model, ok bool) {
+	asr, _ = models.Default(models.RoleASR)
+	vad, _ = models.Default(models.RoleVAD)
 	dir := modelsDir(a.dataDir)
 	for _, m := range []models.Model{asr, vad} {
 		if st, err := os.Stat(m.Path(dir)); err != nil || st.Size() != m.Size {

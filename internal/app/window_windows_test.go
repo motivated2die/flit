@@ -31,9 +31,9 @@ func testApp(t *testing.T) *App {
 	a.cfg.SetupComplete = true
 	at := time.Date(2026, 11, 21, 14, 2, 0, 0, time.Local)
 	for i, m := range []session.Meta{
-		{Provider: "teams", Title: "Weekly sync", Language: "de", Started: at, Ended: at.Add(43 * time.Minute), State: session.Ready},
-		{Provider: "zoom", Language: "en", Started: at.Add(-26 * time.Hour), Ended: at.Add(-25 * time.Hour), State: session.Failed, Error: "the speech model couldn't be loaded"},
-		{Language: "de", Started: at.Add(-50 * time.Hour), Ended: at.Add(-50*time.Hour + 5*time.Minute), State: session.Ready},
+		{Provider: "teams", Title: "Weekly sync", Started: at, Ended: at.Add(43 * time.Minute), State: session.Ready},
+		{Provider: "zoom", Started: at.Add(-26 * time.Hour), Ended: at.Add(-25 * time.Hour), State: session.Failed, Error: "the speech model couldn't be loaded"},
+		{Started: at.Add(-50 * time.Hour), Ended: at.Add(-50*time.Hour + 5*time.Minute), State: session.Ready},
 	} {
 		s, err := session.Create(dir, m)
 		if err != nil {
@@ -172,7 +172,7 @@ func TestMicSource(t *testing.T) {
 func TestDebugLines(t *testing.T) {
 	a := testApp(t)
 	lines := a.debugLines()
-	if len(lines) != 2 || lines[1] != "Not loaded" || !strings.Contains(lines[0], "Parakeet") {
+	if len(lines) != 2 || lines[1] != "Not loaded" || !strings.Contains(lines[0], "Nano") {
 		t.Fatalf("%q", lines)
 	}
 }
@@ -262,6 +262,8 @@ func TestCleanupOldAudioAndAll(t *testing.T) {
 			old = s
 		}
 	}
+	recent.Meta.Started = time.Now().Add(-24 * time.Hour)
+	recent.Save()
 	old.Meta.Started = time.Now().Add(-40 * 24 * time.Hour)
 	old.Save()
 	for _, s := range []*session.Session{recent, old} {
@@ -337,7 +339,7 @@ func calendarApp(t *testing.T) *App {
 
 func TestCalendarMatchesRecordings(t *testing.T) {
 	a := calendarApp(t)
-	s, _ := session.Create(a.dataDir, session.Meta{Provider: "meet", Language: "de", Started: time.Now().Add(-3 * time.Minute)})
+	s, _ := session.Create(a.dataDir, session.Meta{Provider: "meet", Started: time.Now().Add(-3 * time.Minute)})
 	a.matchMeeting(s, time.Time{}, "Meet - abc-defg-hij - Google Chrome")
 	if s.Meta.Meeting == nil || s.Meta.Meeting.Title != "Standup" || sessionTitle(s) != "Standup" {
 		t.Fatalf("%+v", s.Meta)
@@ -350,7 +352,7 @@ func TestCalendarMatchesRecordings(t *testing.T) {
 	}
 	// Two Zoom meetings at the same time: a question, then the answer.
 	day := startOfDay(time.Now())
-	p, _ := session.Create(a.dataDir, session.Meta{Provider: "zoom", Language: "de", Started: day.Add(38*time.Hour + time.Minute)})
+	p, _ := session.Create(a.dataDir, session.Meta{Provider: "zoom", Started: day.Add(38*time.Hour + time.Minute)})
 	a.matchMeeting(p, time.Time{}, "Zoom Meeting")
 	if p.Meta.Meeting != nil || len(p.Meta.MeetingChoices) != 2 {
 		t.Fatalf("choices %+v", p.Meta)
@@ -697,7 +699,7 @@ func TestDebugCores(t *testing.T) {
 	}
 	// Pictures: at rest (a 2×2 in full, two columns fading) and hovered.
 	f := a.frame() // samples the (absent) engines: set what it would show
-	f.Debug = []string{"Parakeet Ultra", "1.12 GB · 46% CPU"}
+	f.Debug = []string{"Cohere Transcribe 2 Nano", "1.12 GB · 46% CPU"}
 	f.DebugCores = []float32{0.95, 0.85, 0.7, 0.6, 0.45, 0.3, 0.2, 0.1}
 	for _, hover := range []string{"", "debug"} {
 		img, err := ui.RenderFrame(f, 960, 640, 1.5, hover, nil)
@@ -731,8 +733,8 @@ func TestFinalLimit(t *testing.T) {
 	// worker, and off it runs free again.
 	j := &jobs{a: a}
 	j.limit.Store(int32(a.finalLimit()))
-	asr, _ := models.Default(models.RoleASR, "de")
-	vad, _ := models.Default(models.RoleVAD, "")
+	asr, _ := models.Default(models.RoleASR)
+	vad, _ := models.Default(models.RoleVAD)
 	sup, err := j.supervisor(asr, vad, models.Model{}, models.Model{})
 	if err != nil {
 		t.Skip("no engine here:", err)

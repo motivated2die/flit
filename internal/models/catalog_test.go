@@ -32,16 +32,12 @@ func TestCatalogEntriesAreComplete(t *testing.T) {
 }
 
 func TestDefaults(t *testing.T) {
-	for _, lang := range []string{"de", "en"} {
-		m, ok := Default(RoleASR, lang)
-		if !ok || m.ID != "parakeet-ultra" {
-			t.Errorf("Default(asr, %s) = %s, %v", lang, m.ID, ok)
+	for role, want := range map[Role]string{RoleASR: "cohere-transcribe-2.0-nano", RoleDiarize: "nemotron-3-diarization"} {
+		if m, ok := Default(role); !ok || m.ID != want {
+			t.Errorf("Default(%s) = %s, %v", role, m.ID, ok)
 		}
 	}
-	if _, ok := Default(RoleASR, "xx"); ok {
-		t.Error("a default for an unknown language")
-	}
-	if m, _ := Default(RoleVAD, ""); m.ID != "silero-vad-v6.2" {
+	if m, _ := Default(RoleVAD); m.ID != "silero-vad-v6.2" {
 		t.Errorf("VAD default %s", m.ID)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"golang.org/x/sys/windows"
 
@@ -69,7 +70,6 @@ type tcppBackend struct {
 	asr, vad *tcpp.Model
 	session  *tcpp.Session
 	vadSess  *tcpp.VAD
-	vocab    bool
 	spec     LoadSpec
 	diar     *tcpp.Model
 	diarSess *tcpp.Diarizer
@@ -114,12 +114,10 @@ func (b *tcppBackend) Load(spec LoadSpec) (Info, error) {
 			return info, err
 		}
 		b.asr, b.session = m, s
-		b.vocab = m.Supports(tcpp.FeatureVocabulary)
 	}
 	if b.asr != nil {
 		info.Languages = b.asr.Caps.Languages
 		info.MaxAudioMS = b.asr.Caps.MaxAudioMS
-		info.Vocabulary = b.vocab
 		info.Backend = b.asr.Device.Kind
 		info.DeviceName = b.asr.Device.Name
 		info.DeviceDesc = b.asr.Device.Description
@@ -148,23 +146,32 @@ func (b *tcppBackend) Transcribe(pcm []float32, opt pipeline.Options) ([]pipelin
 	if b.asr.Caps.MaxTimestamps < tcpp.TimestampsWord {
 		ro.Timestamps = tcpp.TimestampsAuto
 	}
-	if b.vocab {
-		ro.Vocabulary = opt.Vocabulary
-	}
 	res, err := b.session.Run(pcm, ro)
-	if err != nil && len(res.Segments) == 0 {
+	if err == nil && ro.Language == "" {
+		if l := spacelessLanguage(res.Text); l != "" && slices.Contains(b.asr.Caps.Languages, l) {
+			ro.Language = l
+			if again, err2 := b.session.Run(pcm, ro); err2 == nil {
+				res = again
+			}
+		}
+	}
+	cut := tcpp.IsStatus(err, tcpp.StatusOutputTruncated) || tcpp.IsStatus(err, tcpp.StatusOutputRepetition)
+	if err != nil && (!cut || len(res.Segments) == 0 && res.Text == "") {
 		return nil, wrapStatus(err)
 	}
 	out := make([]pipeline.Segment, 0, len(res.Segments))
 	for _, s := range res.Segments {
 		seg := pipeline.Segment{T0: s.T0, T1: s.T1, Text: s.Text}
-		for _, w := range s.Words {
+		for _, w := range completeWords(s.Text, s.Words) {
 			seg.Words = append(seg.Words, pipeline.Word{T0: w.T0, T1: w.T1, Text: w.Text})
 		}
 		out = append(out, seg)
 	}
 	if len(out) == 0 && res.Text != "" {
 		out = append(out, pipeline.Segment{T0: 0, T1: int64(len(pcm)) * 1000 / pipeline.Rate, Text: res.Text})
+	}
+	if n := len(out); n > 0 {
+		out[n-1].Cut = cut || res.Truncated
 	}
 	return out, nil
 }

@@ -111,11 +111,8 @@ func Trim(segs []Segment, start, end time.Duration) []Segment {
 			End:     kept[len(kept)-1].End,
 			Words:   kept,
 		}
-		for i, w := range kept {
-			if i > 0 {
-				part.Text += " "
-			}
-			part.Text += w.Text
+		for _, w := range kept {
+			part.Text = Join(part.Text, w.Text)
 		}
 		out = append(out, part)
 	}

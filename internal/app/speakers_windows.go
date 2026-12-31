@@ -47,7 +47,7 @@ func (a *App) savePeople() {
 }
 
 func (a *App) speakerModelID() string {
-	if m, ok := models.Default(models.RoleSpeakerID, ""); ok {
+	if m, ok := models.Default(models.RoleSpeakerID); ok {
 		return m.ID
 	}
 	return "3dspeaker-campplus-en"
@@ -498,7 +498,7 @@ func (a *App) speakersCard(s *session.Session) ui.Node {
 	case s.Meta.SpeakersError != "":
 		hint = "Telling the speakers apart failed: " + s.Meta.SpeakersError
 	case s.Meta.Speakers == 0 && s.Meta.MeSpeakers == 0 && a.hasAudio(s):
-		hint = "Each track is one speaker here. Analyzing the audio again tells up to four people apart per track (about 2 minutes per hour of audio on CPU)."
+		hint = "Each track is one speaker here. Analyzing the audio again tells up to eight people apart per track (about 2 minutes per hour of audio on CPU)."
 	}
 	items = append(items, ui.Para{Text: hint, Muted: true, Small: true})
 	return ui.VStack{Gap: 8, Items: items}

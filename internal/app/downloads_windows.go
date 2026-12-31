@@ -96,18 +96,14 @@ func (a *App) downloadLine() string {
 // are shown: the speech model, voice detection, and the speaker model.
 func (a *App) neededModels() []models.Model {
 	var out []models.Model
-	m, ok := models.ByID(a.cfg.Model)
-	if a.cfg.Model == "" || !ok {
-		m, ok = models.Default(models.RoleASR, a.cfg.Language)
-	}
-	if ok {
+	if m, ok := models.Default(models.RoleASR); ok {
 		out = append(out, m)
 	}
-	if v, ok := models.Default(models.RoleVAD, ""); ok {
+	if v, ok := models.Default(models.RoleVAD); ok {
 		out = append(out, v)
 	}
 	if a.cfg.Speakers {
-		if d, ok := models.Default(models.RoleDiarize, ""); ok {
+		if d, ok := models.Default(models.RoleDiarize); ok {
 			out = append(out, d)
 		}
 	}
@@ -115,7 +111,7 @@ func (a *App) neededModels() []models.Model {
 		out = append(out, vulkanEngineItem)
 	}
 	if a.cfg.SpeakerVoices {
-		if m, ok := models.Default(models.RoleSpeakerID, ""); ok {
+		if m, ok := models.Default(models.RoleSpeakerID); ok {
 			out = append(out, m)
 		}
 		out = append(out, speakerEngineItem)

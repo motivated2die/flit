@@ -11,7 +11,7 @@ import (
 
 func TestLoadMissingGivesDefaults(t *testing.T) {
 	cfg, err := Load(t.TempDir())
-	if err != nil || cfg.Language != "de" || !cfg.KeepAudio {
+	if err != nil || !cfg.KeepAudio {
 		t.Fatalf("%+v %v", cfg, err)
 	}
 }
@@ -19,8 +19,6 @@ func TestLoadMissingGivesDefaults(t *testing.T) {
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	in := Default()
-	in.Language = "en"
-	in.Vocabulary = []string{"flit", "Parakeet"}
 	in.Providers = map[string]bool{"discord": true}
 	if err := Save(dir, in); err != nil {
 		t.Fatal(err)
@@ -29,7 +27,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Language != "en" || len(out.Vocabulary) != 2 || !out.ProviderEnabled("discord", false) || out.ProviderEnabled("teams", false) {
+	if !out.ProviderEnabled("discord", false) || out.ProviderEnabled("teams", false) {
 		t.Fatalf("%+v", out)
 	}
 	if _, err := os.Stat(Path(dir) + ".tmp"); !os.IsNotExist(err) {
@@ -50,7 +48,7 @@ func TestBrokenFileIsKept(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(Path(dir), []byte(`{"language": "en",`), 0o644)
 	cfg, err := Load(dir)
-	if err == nil || cfg.Language != "de" {
+	if err == nil || !cfg.KeepAudio {
 		t.Fatalf("%+v %v", cfg, err)
 	}
 	m, _ := filepath.Glob(filepath.Join(dir, "config.broken-*.json"))
@@ -106,11 +104,9 @@ func TestEncryptedSecretsSplitAndMigration(t *testing.T) {
 
 	// Start with a legacy plaintext config.json containing secrets.
 	legacyCfg := Default()
-	legacyCfg.Language = "en"
 	legacyCfg.CalendarURL = "https://calendar.example/private-token.ics"
 	legacyCfg.FirstName = "Moritz"
 	legacyCfg.LastName = "Tester"
-	legacyCfg.Vocabulary = []string{"ProjectApollo", "SecretTerm"}
 	if err := Save(dir, legacyCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +130,7 @@ func TestEncryptedSecretsSplitAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.CalendarURL != legacyCfg.CalendarURL || loaded.FirstName != "Moritz" || len(loaded.Vocabulary) != 2 {
+	if loaded.CalendarURL != legacyCfg.CalendarURL || loaded.FirstName != "Moritz" {
 		t.Fatalf("legacy load under vault: %+v", loaded)
 	}
 
@@ -146,7 +142,7 @@ func TestEncryptedSecretsSplitAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"private-token.ics", "Moritz", "Tester", "ProjectApollo", "SecretTerm"} {
+	for _, secret := range []string{"private-token.ics", "Moritz", "Tester"} {
 		if strings.Contains(string(rawCfg), secret) {
 			t.Fatalf("config.json leaked %q:\n%s", secret, rawCfg)
 		}

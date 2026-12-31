@@ -9,7 +9,7 @@ import (
 )
 
 func TestNotesSaveLoad(t *testing.T) {
-	s, err := Create(t.TempDir(), Meta{Provider: "teams", Language: "de", Started: time.Now()})
+	s, err := Create(t.TempDir(), Meta{Provider: "teams", Started: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,14 +68,13 @@ type Response struct {
 type Info struct {
 	Version        string   `json:"version"`
 	Languages      []string `json:"languages,omitempty"`
-	Vocabulary     bool     `json:"vocabulary"`
 	MaxAudioMS     int64    `json:"maxAudioMs,omitempty"`
 	Backend        string   `json:"backend,omitempty"`        // "vulkan", "cpu", ...
 	DeviceName     string   `json:"deviceName,omitempty"`     // "Vulkan0", "CPU"
 	DeviceDesc     string   `json:"deviceDesc,omitempty"`     // e.g. "AMD Radeon RX 7800 XT"
 	DeviceType     string   `json:"deviceType,omitempty"`     // "gpu", "igpu", "cpu"
-	DiarBackend    string   `json:"diarBackend,omitempty"`    // resolved backend for Sortformer
-	DiarDeviceDesc string   `json:"diarDeviceDesc,omitempty"` // resolved device for Sortformer
+	DiarBackend    string   `json:"diarBackend,omitempty"`    // resolved backend for the speaker model
+	DiarDeviceDesc string   `json:"diarDeviceDesc,omitempty"` // resolved device for the speaker model
 	FallbackReason string   `json:"fallbackReason,omitempty"` // set when GPU failed and fell back to CPU
 }
 

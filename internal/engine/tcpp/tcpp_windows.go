@@ -6,7 +6,7 @@
 // sizes when it loads; a mismatch refuses to run instead of corrupting
 // memory. Only what flit needs is bound: backends, model load, offline ASR
 // runs with segment and word results, abort, logging, Silero VAD, and
-// Sortformer diarization.
+// diarization (Sortformer, Nemotron 3).
 //
 // Threading follows transcribe.h: models may be shared, a session is used by
 // one goroutine at a time, and at most one run may be in flight per model.
@@ -56,7 +56,7 @@ type procs struct {
 	vadRun, vadGetResult, vadProbs, vadGetSegment                                 proc
 	diarInfoInit, diarSessionParamsInit, diarParamsInit, diarGetInfo              proc
 	diarSessionInit, diarSessionFree, diarRun, diarNSegments, diarGetSegment      proc
-	speakerSegmentInit, sortformerExtInit, acceptsExtKind                         proc
+	speakerSegmentInit, sortformerExtInit, nemotronExtInit, acceptsExtKind        proc
 }
 
 var (
@@ -162,6 +162,7 @@ func (l *Lib) bind() error {
 	p.diarGetSegment = get("transcribe_diarize_get_segment")
 	p.speakerSegmentInit = get("transcribe_speaker_segment_init")
 	p.sortformerExtInit = get("transcribe_sortformer_diarize_ext_init")
+	p.nemotronExtInit = get("transcribe_nemotron3_diar_diarize_ext_init")
 	p.acceptsExtKind = get("transcribe_model_accepts_ext_kind")
 	if len(missing) > 0 {
 		return fmt.Errorf("transcribe.dll lacks %v", missing)

@@ -120,7 +120,7 @@ func TestSessionImagesCRUDSequentialNamingAndEncryption(t *testing.T) {
 		v.Close()
 	}()
 
-	s, err := Create(dir, Meta{Title: "Design Sync", Language: "en", State: Ready})
+	s, err := Create(dir, Meta{Title: "Design Sync", State: Ready})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestSessionImagesCRUDSequentialNamingAndEncryption(t *testing.T) {
 
 func TestMigrateDirEncryptsPlaintextNoteImages(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Create(dir, Meta{Title: "Legacy Call", Language: "en", State: Ready})
+	s, err := Create(dir, Meta{Title: "Legacy Call", State: Ready})
 	if err != nil {
 		t.Fatal(err)
 	}

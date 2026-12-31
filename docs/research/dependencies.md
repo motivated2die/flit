@@ -2,6 +2,10 @@
 
 A review of everything flit builds on or ships, with where it came from and how it was checked. Repeat it before releases that change dependencies; Dependabot ([.github/dependabot.yml](../../.github/dependabot.yml)) proposes Go module and GitHub Actions updates weekly, but not the toolchain, the engine, the build tools or the models.
 
+## 2026-12-31: Go 1.27.5 (for 0.4.0)
+
+`toolchain` in `go.mod` went from go1.27.4 to go1.27.5: govulncheck failed in CI on standard library vulnerabilities that flit's code reaches, among them GO-2026-7051 and GO-2026-7049 (`net/http`) and GO-2026-7038 (`encoding/json`), fixed in 1.27.5. With it, govulncheck reports none.
+
 ## Review of 2026-11-22 (for 0.1.1)
 
 Checked with `go list -m -u all`, `https://go.dev/dl/?mode=json`, the GitHub API (releases, tags, repository state, security advisories) and `https://api.osv.dev/v1/query`.
@@ -29,7 +33,7 @@ Checked with `go list -m -u all`, `https://go.dev/dl/?mode=json`, the GitHub API
 
 | What | Pinned | Latest | Notes |
 |---|---|---|---|
-| transcribe.cpp bundle (`internal/engine/native/native.go`) | 0.4.2 | v0.4.2 (2026-11-12) | No published security advisories. ggml parses GGUF model files; flit only loads models whose SHA-256 is pinned in `internal/models/catalog.go`, so a malicious model would have to replace a pinned file, which the hash check refuses |
+| transcribe.cpp bundle (`internal/engine/native/native.go`) | 0.6.0 | v0.6.0 (2026-12-07) | No published security advisories. ggml parses GGUF model files; flit only loads models whose SHA-256 is pinned in `internal/models/catalog.go`, so a malicious model would have to replace a pinned file, which the hash check refuses |
 | Models (`internal/models/catalog.go`) | pinned Hugging Face revisions | — | Not reviewed for newer versions here: a model change is a measured decision ([research/models.md](models.md)), not a dependency bump |
 | Tabler Icons (`scripts/add-icon.ps1`) | 3.49.0 | — | SVG files committed to the repository; no code |
 

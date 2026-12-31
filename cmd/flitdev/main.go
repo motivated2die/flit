@@ -58,6 +58,8 @@ func main() {
 		err = fetchSpeakerModels(ctx, root)
 	case "speaker-data":
 		err = fetchSpeakerData(ctx, root)
+	case "many-speakers":
+		err = fetchManySpeakers(ctx, root)
 	case "speaker-bench":
 		err = runSpeakerBench(ctx, root, args)
 	default:
@@ -69,7 +71,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: flitdev engine | models [ids…] | testdata | speaker-models | speaker-data | speaker-bench | icon | release-server -exe <flit.exe> -version <x.y.z> | callnames-sim -meeting <dir> -segments <file>")
+	fmt.Fprintln(os.Stderr, "usage: flitdev engine | models [ids…] | testdata | speaker-models | speaker-data | many-speakers | speaker-bench | icon | release-server -exe <flit.exe> -version <x.y.z> | callnames-sim -meeting <dir> -segments <file>")
 	os.Exit(2)
 }
 

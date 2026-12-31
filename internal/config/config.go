@@ -17,15 +17,6 @@ import (
 // Config holds the user's settings. Fields absent from an older file keep
 // their defaults (Load starts from Default).
 type Config struct {
-	// Language is the meeting language ahead of transcription ("de", "en").
-	Language string `json:"language"`
-	// Model is the ASR model's ID (internal/models); "" picks the default
-	// for the language.
-	Model string `json:"model,omitempty"`
-	// Vocabulary are custom terms (names, products, jargon) the model is
-	// nudged towards.
-	Vocabulary []string `json:"vocabulary,omitempty"`
-
 	// Mic is the chosen microphone; empty ID = automatic: the microphone
 	// the meeting app uses, else Windows' default. The name finds a device
 	// again whose ID changed.
@@ -76,8 +67,8 @@ type Config struct {
 	// NoUpdateCheck stops the twice-daily question to GitHub whether a
 	// newer release exists (internal/update); "Check now" still works.
 	NoUpdateCheck bool `json:"noUpdateCheck,omitempty"`
-	// FirstName and LastName are added separately to the speech model's
-	// vocabulary, used in summaries to spot mentions and label the user's
+	// FirstName and LastName are spelled right in
+	// transcripts, used in summaries to spot mentions and label the user's
 	// turns, and shown in the Home welcome greeting. YourName is the legacy
 	// combined field kept for automatic migration from older config files.
 	FirstName string `json:"firstName,omitempty"`
@@ -111,7 +102,7 @@ const (
 
 // Default returns the settings of a new installation.
 func Default() Config {
-	return Config{Language: "de", KeepAudio: true, Speakers: true, SpeakerAutoTag: true, AutoRecord: true,
+	return Config{KeepAudio: true, Speakers: true, SpeakerAutoTag: true, AutoRecord: true,
 		LiveTranscribe: true, LiveLoad: "balanced", LimitFinal: true, FinalLoad: "balanced"}
 }
 
@@ -133,10 +124,9 @@ const SecretsFile = "secrets.json"
 // Secrets holds sensitive Config fields stored encrypted in secrets.json when
 // a vault is active.
 type Secrets struct {
-	CalendarURL string   `json:"calendarUrl,omitempty"`
-	FirstName   string   `json:"firstName,omitempty"`
-	LastName    string   `json:"lastName,omitempty"`
-	Vocabulary  []string `json:"vocabulary,omitempty"`
+	CalendarURL string `json:"calendarUrl,omitempty"`
+	FirstName   string `json:"firstName,omitempty"`
+	LastName    string `json:"lastName,omitempty"`
 }
 
 // Path is config.json in dir.
@@ -167,9 +157,6 @@ func Load(dir string) (Config, error) {
 		backup := filepath.Join(dir, "config.broken-"+time.Now().Format("20060102-150405")+".json")
 		_ = os.Rename(Path(dir), backup)
 		return Default(), fmt.Errorf("config.json unreadable (%v), kept as %s", err, filepath.Base(backup))
-	}
-	if cfg.Language == "" {
-		cfg.Language = Default().Language
 	}
 	if cfg.FirstName == "" && cfg.LastName == "" && cfg.YourName != "" {
 		if parts := strings.Fields(cfg.YourName); len(parts) > 0 {
@@ -205,7 +192,6 @@ func LoadSecrets(dir string, cfg *Config) error {
 	cfg.FirstName = s.FirstName
 	cfg.LastName = s.LastName
 	cfg.YourName = ""
-	cfg.Vocabulary = s.Vocabulary
 	return nil
 }
 
@@ -215,7 +201,6 @@ func SaveSecrets(dir string, cfg Config) error {
 		CalendarURL: cfg.CalendarURL,
 		FirstName:   cfg.First(),
 		LastName:    cfg.Last(),
-		Vocabulary:  cfg.Vocabulary,
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -239,7 +224,6 @@ func Save(dir string, cfg Config) error {
 		cfg.FirstName = ""
 		cfg.LastName = ""
 		cfg.YourName = ""
-		cfg.Vocabulary = nil
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -287,7 +271,7 @@ func (c Config) Last() string {
 }
 
 // NameParts returns the individual words of First and Last (deduplicated,
-// preserving order), used for transcription vocabulary and summary cues.
+// preserving order), spelled right in transcripts and used for summary cues.
 func (c Config) NameParts() []string {
 	var out []string
 	for _, s := range []string{c.First(), c.Last()} {

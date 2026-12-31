@@ -12,7 +12,9 @@ Grouped by who or what can answer them. Remove a question once answered, and not
 ## For measurement (needs code and recordings)
 
 - Chunk length and cutting strategy vs. WER and term recall ([research/long-form-chunking.md](research/long-form-chunking.md#experiment-plan)).
-- parakeet-ultra vs. tdt-v3 vs. canary-1b-v2 on German/mixed meetings ([research/models.md](research/models.md)).
+- Why Parakeet loops on engine 0.6.0 with Vulkan (guarded against, not explained; [research/models.md](research/models.md#loops-in-silence)).
+- Nano on real meetings: German and unusual names, mixed German/English, whether it ever hears a wrong language ([research/models.md](research/models.md#the-other-languages-2026-12-30)).
+- Cohere Transcribe 2 and Nemotron 3 on the work laptop (speed, memory) and on real German meetings.
 - Speakers on real meetings: how often Sortformer splits one person in two or merges two, German vs English, more than four people ([research/diarization.md](research/diarization.md#next-steps)). Synthetic and AMI results: 79–89% of words with the right speaker.
 - Recognising people across recordings: how well speaker embeddings match the same person across meetings (AMI IS1009a→b–d, then own recurring meetings), and at what threshold. Plan and options: [research/speaker-identity.md](research/speaker-identity.md#experiment-plan-before-any-ui).
 - Text-level echo suppression with and without a headset.
