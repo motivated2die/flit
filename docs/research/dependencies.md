@@ -20,7 +20,7 @@ Checked with `go list -m -u all`, `https://go.dev/dl/?mode=json`, the GitHub API
 
 | What | Pinned | Latest | Notes |
 |---|---|---|---|
-| Go (`toolchain` in `go.mod`) | go1.27.4 | go1.27.4 | Newest stable release; govulncheck covers the standard library |
+| Go (`toolchain` in `go.mod`) | go1.27.5 | go1.27.5 | Newest stable release; govulncheck covers the standard library |
 | govulncheck (`ci.yml`) | v1.9.0 → **v1.10.0** | v1.10.0 | Reports no vulnerabilities in called code |
 | go-winres (`release.yml`) | v0.3.3 | v0.3.3 | |
 | GitHub Actions (`ci.yml`, `release.yml`) | pinned by commit | current | Pins resolved 2026-11-22; Dependabot's first actions run proposed nothing. No deprecation annotations in the runs |
