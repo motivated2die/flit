@@ -2,6 +2,10 @@
 
 A review of everything flit builds on or ships, with where it came from and how it was checked. Repeat it before releases that change dependencies; Dependabot ([.github/dependabot.yml](../../.github/dependabot.yml)) proposes Go module and GitHub Actions updates weekly, but not the toolchain, the engine, the build tools or the models.
 
+## 2026-12-31: Go 1.27.5 (for 0.4.0)
+
+`toolchain` in `go.mod` went from go1.27.4 to go1.27.5: govulncheck failed in CI on standard library vulnerabilities that flit's code reaches, among them GO-2026-7051 and GO-2026-7049 (`net/http`) and GO-2026-7038 (`encoding/json`), fixed in 1.27.5. With it, govulncheck reports none.
+
 ## Review of 2026-11-22 (for 0.1.1)
 
 Checked with `go list -m -u all`, `https://go.dev/dl/?mode=json`, the GitHub API (releases, tags, repository state, security advisories) and `https://api.osv.dev/v1/query`.
@@ -20,7 +24,7 @@ Checked with `go list -m -u all`, `https://go.dev/dl/?mode=json`, the GitHub API
 
 | What | Pinned | Latest | Notes |
 |---|---|---|---|
-| Go (`toolchain` in `go.mod`) | go1.27.5 | go1.27.5 | Newest stable release; govulncheck covers the standard library |
+| Go (`toolchain` in `go.mod`) | go1.27.4 | go1.27.4 | Newest stable release; govulncheck covers the standard library |
 | govulncheck (`ci.yml`) | v1.9.0 → **v1.10.0** | v1.10.0 | Reports no vulnerabilities in called code |
 | go-winres (`release.yml`) | v0.3.3 | v0.3.3 | |
 | GitHub Actions (`ci.yml`, `release.yml`) | pinned by commit | current | Pins resolved 2026-11-22; Dependabot's first actions run proposed nothing. No deprecation annotations in the runs |
